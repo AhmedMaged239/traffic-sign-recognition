@@ -1,0 +1,97 @@
+# Byte-compiled / optimized / Python runtime
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+
+# Virtual Environments
+.venv/
+venv/
+env/
+ENV/
+env.bak/
+venv.bak/
+
+# Jupyter Notebooks
+.ipynb_checkpoints/
+*/.ipynb_checkpoints/*
+
+# Datasets and raw images
+Training Set/
+GTSRB/
+GTSRB_Final_Test_Images/
+GTSRB_Final_Test_Images.zip
+GTSRB_Final_Test_GT/
+GTSRB_Final_Test_GT.zip
+*.ppm
+
+# Model checkpoints & serialized artifacts
+*.joblib
+*.pkl
+*.pickle
+*.npy
+*.npz
+*.h5
+*.pt
+*.pth
+*.onnx
+
+# Archive files (ignore all zips/tars, but keep model.zip if needed for submission)
+*.tar.gz
+*.tgz
+*.rar
+# *.zip
+# !model.zip
+
+# Gradio artifacts
+flagged/
+gradio_cached_examples/
+
+# Distribution / Packaging
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+share/python-wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+MANIFEST
+
+# Testing & Coverage & Logs
+*.log
+.pytest_cache/
+.coverage
+.coverage.*
+htmlcov/
+.tox/
+.nox/
+
+# IDEs and Editors
+.vscode/
+.idea/
+*.sublime-project
+*.sublime-workspace
+*.swp
+*.swo
+*~
+
+# Operating System files
+.DS_Store
+.DS_Store?
+._*
+.Spotlight-V100
+.Trashes
+ehthumbs.db
+Thumbs.db
+Desktop.ini
+[Dd]esktop.ini
+$RECYCLE.BIN/

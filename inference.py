@@ -1,0 +1,222 @@
+"""T1 model, group-disjoint calibration, artifact loading and strict inference."""
+
+from __future__ import annotations
+
+import csv
+import hashlib
+import io
+import math
+import re
+import zipfile
+from pathlib import Path
+
+import joblib
+import numpy as np
+import sklearn
+from sklearn.decomposition import PCA
+from sklearn.linear_model import LogisticRegression
+from sklearn.pipeline import Pipeline
+from sklearn.preprocessing import StandardScaler
+from sklearn.svm import SVC
+from threadpoolctl import threadpool_limits
+
+from features import extract_blocks, read_image, stack
+
+MODEL_PATH = Path(__file__).resolve().parent / "model.zip"
+VALID_CLASSES = np.arange(5)
+SPECS = {"M0": ("C", "A", "B"), "M1": ("C", "A", "B", "L"),
+         "M4": ("C", "A", "B", "U"), "M2": ("H", "A", "B"),
+         "SP": ("A", "B", "L")}
+NEEDED_BLOCKS = tuple(dict.fromkeys(
+    n for names in SPECS.values() for n in names))
+
+
+def group_holdout(y, groups, fraction=0.2, seed=42):
+    """Hold out whole tracks within each class; never split correlated frames."""
+    y, groups = np.asarray(y), np.asarray(groups)
+    if y.ndim != 1 or groups.shape != y.shape or not 0 < fraction < 1:
+        raise ValueError("Invalid labels, groups or holdout fraction")
+    for group in np.unique(groups):
+        if len(np.unique(y[groups == group])) != 1:
+            raise ValueError(f"Mixed labels within track {group}")
+    rng = np.random.default_rng(seed)
+    held = []
+    for label in np.unique(y):
+        tracks = np.unique(groups[y == label])
+        if len(tracks) < 2:
+            raise ValueError(
+                f"Class {label} needs at least two independent tracks")
+        count = min(len(tracks) - 1, math.ceil(len(tracks) * fraction))
+        held.extend(rng.permutation(tracks)[:count])
+    mask = np.isin(groups, held)
+    train, valid = np.flatnonzero(~mask), np.flatnonzero(mask)
+    if set(groups[train]) & set(groups[valid]):
+        raise ValueError("Overlapping tracks")
+    return train, valid
+
+
+class MemorySafeScaler(StandardScaler):
+    """Accumulate scaling statistics without full-size float64 temporaries."""
+
+    def fit(self, X, y=None, sample_weight=None):
+        self._reset()
+        for start in range(0, len(X), 512):
+            weights = None if sample_weight is None else sample_weight[start:start + 512]
+            self.partial_fit(X[start:start + 512], sample_weight=weights)
+        return self
+
+
+def image_blocks(images, needed=NEEDED_BLOCKS):
+    names = tuple(needed)
+    rows = [extract_blocks(image, names) for image in images]
+    if not rows:
+        raise ValueError("At least one image is required")
+    return {name: np.stack([row[name] for row in rows]) for name in names}
+
+
+class Member:
+    def __init__(self, model_id):
+        self.model_id = model_id
+        self.blocks = SPECS[model_id]
+        self.needed_blocks = set(self.blocks)
+
+    def fit_blocks(self, blocks, y, fit_indices, calibration_indices):
+        if self.model_id == "SP":
+            fit_indices = fit_indices[y[fit_indices] < 3]
+            calibration_indices = calibration_indices[y[calibration_indices] < 3]
+        X = stack(blocks, self.blocks)
+        training = X[fit_indices]
+        components = min(256, len(training) - 1, training.shape[1])
+        if components < 1:
+            raise ValueError("Insufficient training samples for PCA")
+        self.estimator = Pipeline([
+            ("scale", MemorySafeScaler(copy=False)),
+            ("pca", PCA(components, svd_solver="randomized", random_state=0)),
+            ("clf", SVC(C=10, kernel="rbf", gamma="scale", probability=False,
+                        decision_function_shape="ovr", random_state=42, cache_size=128)),
+        ])
+        self.estimator.fit(training, y[fit_indices])
+        scores = self.estimator.decision_function(X[calibration_indices])
+        self.calibrator = LogisticRegression(C=1.0, max_iter=2000)
+        self.calibrator.fit(scores, y[calibration_indices])
+        self.classes_ = self.calibrator.classes_
+        expected = np.arange(3 if self.model_id == "SP" else 5)
+        if not np.array_equal(self.classes_, expected):
+            raise ValueError("Missing classes in calibration data")
+        return self
+
+    def predict_proba_blocks(self, blocks):
+        X = stack(blocks, self.blocks)
+        if hasattr(self, "calibrator"):
+            probabilities = self.calibrator.predict_proba(
+                self.estimator.decision_function(X))
+        else:
+            probabilities = self.estimator.predict_proba(X)
+        result = np.zeros((len(X), 5), dtype=np.float64)
+        result[:, self.classes_.astype(int)] = probabilities
+        return result
+
+
+class SoftVote:
+    def __init__(self, members, weights=None):
+        self.members, self.weights = members, weights
+        self.needed_blocks = set().union(*(member.needed_blocks for member in members))
+        self.classes_ = VALID_CLASSES.copy()
+
+    def predict_proba_blocks(self, blocks):
+        return np.average([m.predict_proba_blocks(blocks) for m in self.members],
+                          axis=0, weights=self.weights)
+
+    def predict_blocks(self, blocks):
+        return self.predict_proba_blocks(blocks).argmax(axis=1)
+
+    def predict_proba_images(self, images):
+        return self.predict_proba_blocks(image_blocks(images, sorted(self.needed_blocks)))
+
+    def predict_images(self, images):
+        return self.predict_proba_images(images).argmax(axis=1)
+
+
+class Specialist(SoftVote):
+    def __init__(self, base, specialist, weight=0.3):
+        self.base, self.specialist, self.weight = base, specialist, weight
+        super().__init__([base, specialist])
+
+    def predict_proba_blocks(self, blocks):
+        probabilities = self.base.predict_proba_blocks(blocks)
+        specialist = self.specialist.predict_proba_blocks(blocks)[:, :3]
+        selected = probabilities.argmax(axis=1) < 3
+        mass = probabilities[selected, :3].sum(axis=1, keepdims=True)
+        probabilities[selected, :3] = mass * (
+            (1 - self.weight) *
+            probabilities[selected, :3] / np.maximum(mass, 1e-15)
+            + self.weight * specialist[selected])
+        return probabilities
+
+
+def load_model(model_path=MODEL_PATH):
+    """Load trusted joblib only. The embedded hash detects damage, not attackers."""
+    with zipfile.ZipFile(model_path) as archive:
+        if sorted(archive.namelist()) != ["model.joblib", "model.sha256"]:
+            raise ValueError("Expected model.joblib and model.sha256")
+        data = archive.read("model.joblib")
+        digest = archive.read("model.sha256").decode("ascii").strip()
+    if not re.fullmatch(r"[0-9a-f]{64}", digest) or hashlib.sha256(data).hexdigest() != digest:
+        raise ValueError("Model payload checksum mismatch")
+    payload = joblib.load(io.BytesIO(data))
+    if payload.get("format_version") != 1 or payload.get("sklearn_version") != sklearn.__version__:
+        raise ValueError(
+            "Unsupported artifact or scikit-learn version; retrain locally")
+    model = payload["model"]
+    if (not isinstance(model, Specialist) or model.weight != 0.3
+            or [m.model_id for m in model.base.members] != list(SPECS)[:4]
+            or model.specialist.model_id != "SP"):
+        raise ValueError("Unexpected T1 ensemble")
+    return model
+
+
+def list_input_images(input_dir):
+    input_dir = Path(input_dir)
+    if not input_dir.is_dir():
+        raise NotADirectoryError(input_dir)
+    return sorted(p for p in input_dir.iterdir() if p.is_file() and p.name.endswith(".png"))
+
+
+def validate_predictions(predictions, count):
+    values = np.asarray(predictions)
+    if (values.shape != (count,) or not np.issubdtype(values.dtype, np.integer)
+            or not np.isin(values, VALID_CLASSES).all()):
+        raise ValueError("Expected integer class labels 0 through 4")
+    return values.astype(np.int64, copy=False)
+
+
+def predict_files(model, files, batch_size=64):
+    if batch_size < 1:
+        raise ValueError("batch_size must be positive")
+    labels = np.empty(len(files), dtype=np.int64)
+    with threadpool_limits(limits=1):
+        for start in range(0, len(files), batch_size):
+            batch = files[start:start + batch_size]
+            images = [read_image(path) for path in batch]
+            labels[start:start + len(batch)] = validate_predictions(
+                model.predict_images(images), len(batch))
+    return labels
+
+
+def write_predictions(output_csv, files, labels):
+    labels = validate_predictions(labels, len(files))
+    output_csv = Path(output_csv)
+    output_csv.parent.mkdir(parents=True, exist_ok=True)
+    with output_csv.open("w", newline="", encoding="utf-8") as stream:
+        writer = csv.writer(stream)
+        writer.writerow(["file_name", "class"])
+        writer.writerows((path.name, int(label))
+                         for path, label in zip(files, labels))
+
+
+def run_prediction(input_dir, output_csv):
+    files = list_input_images(input_dir)
+    labels = predict_files(
+        load_model(), files) if files else np.empty(0, dtype=np.int64)
+    write_predictions(output_csv, files, labels)
+    return len(files)
