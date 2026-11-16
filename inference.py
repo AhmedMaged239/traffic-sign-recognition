@@ -75,17 +75,28 @@ def image_blocks(images, needed=NEEDED_BLOCKS):
 
 
 class Member:
-    def __init__(self, model_id):
+    def __init__(self, model_id, balanced_calibration=False):
         self.model_id = model_id
         self.blocks = SPECS[model_id]
         self.needed_blocks = set(self.blocks)
+        self.balanced_calibration = balanced_calibration
 
-    def fit_blocks(self, blocks, y, fit_indices, calibration_indices):
+    def fit_blocks(self, blocks, y, fit_indices, calibration_indices, extra=None):
+        """Fit on `fit_indices` (+ optional augmented `extra`, an `augment.Augmented` view of
+        copies of fitting rows), calibrate on `calibration_indices`. Augmented rows are never
+        used for calibration."""
         if self.model_id == "SP":
             fit_indices = fit_indices[y[fit_indices] < 3]
             calibration_indices = calibration_indices[y[calibration_indices] < 3]
         X = stack(blocks, self.blocks)
-        training = X[fit_indices]
+        training, training_labels = X[fit_indices], y[fit_indices]
+        if extra is not None:
+            keep = extra.labels < 3 if self.model_id == "SP" else None
+            extra_labels = extra.labels if keep is None else extra.labels[keep]
+            # Slice only this member's blocks (and SP's classes) before stacking.
+            training = np.concatenate([training, stack(extra.stacked(self.blocks, keep),
+                                                       self.blocks)])
+            training_labels = np.concatenate([training_labels, extra_labels])
         components = min(256, len(training) - 1, training.shape[1])
         if components < 1:
             raise ValueError("Insufficient training samples for PCA")
@@ -95,9 +106,11 @@ class Member:
             ("clf", SVC(C=10, kernel="rbf", gamma="scale", probability=False,
                         decision_function_shape="ovr", random_state=42, cache_size=128)),
         ])
-        self.estimator.fit(training, y[fit_indices])
+        self.estimator.fit(training, training_labels)
         scores = self.estimator.decision_function(X[calibration_indices])
-        self.calibrator = LogisticRegression(C=1.0, max_iter=2000)
+        self.calibrator = LogisticRegression(
+            C=1.0, max_iter=2000,
+            class_weight="balanced" if self.balanced_calibration else None)
         self.calibrator.fit(scores, y[calibration_indices])
         self.classes_ = self.calibrator.classes_
         expected = np.arange(3 if self.model_id == "SP" else 5)
