@@ -19,6 +19,8 @@ from inference import image_blocks
 
 CORRUPT_COPIES = {0: 6, 1: 2, 2: 2, 3: 2, 4: 2}
 JITTER_COPIES = {0: 10, 1: 2, 2: 2, 3: 2, 4: 2}
+# Optional extra copies shrunk to distant-sign size, where most validation errors are.
+SHRINK_COPIES = {0: 6, 1: 2, 2: 1, 3: 1, 4: 1}
 
 
 def _poly(rng, h, w, n_min=3, n_max=6, scale=0.5):
@@ -124,6 +126,22 @@ def jitter(im, rng):
     return out
 
 
+def shrink(im, rng):
+    """Downscale to the size of a distant sign (25-34 px on the short side)."""
+    h, w = im.shape[:2]
+    factor = rng.uniform(25, 34) / min(h, w)
+    if factor >= 1:
+        return im
+    return cv2.resize(im, (max(1, round(w * factor)), max(1, round(h * factor))),
+                      interpolation=cv2.INTER_AREA)
+
+
+def shrunk_copy(im, rng):
+    """A distant-looking copy; corrupted four times out of five, like the Training Set."""
+    out = shrink(im, rng)
+    return corrupt(out, rng) if rng.random() < 0.8 else out
+
+
 class Augmented(NamedTuple):
     """Augmented copies as a lightweight view: `blocks` is shared and never copied; `rows`
     selects the copies in this view, with their `labels` and source track `groups`."""
@@ -138,10 +156,11 @@ class Augmented(NamedTuple):
         return {name: self.blocks[name][rows] for name in names}
 
 
-def build_augmented(images, labels, groups, needed, seed=0, chunk=512):
+def build_augmented(images, labels, groups, needed, seed=0, chunk=512, shrunk=False):
     """Return an `Augmented` view of all copies of `images`, or None if no copies are made.
-    Every copy inherits its source image's label and track group."""
-    rng = np.random.default_rng(seed)
+    Every copy inherits its source image's label and track group. `shrunk=True` builds the
+    SHRINK_COPIES set instead of the corruption/jitter set (independent random stream)."""
+    rng = np.random.default_rng([seed, 1] if shrunk else seed)
     parts, sources = [], []
     batch, batch_src = [], []
 
@@ -153,12 +172,17 @@ def build_augmented(images, labels, groups, needed, seed=0, chunk=512):
             batch_src.clear()
 
     for i, (image, label) in enumerate(zip(images, labels)):
-        for _ in range(CORRUPT_COPIES[int(label)]):
-            batch.append(corrupt(image, rng))
-            batch_src.append(i)
-        for _ in range(JITTER_COPIES[int(label)]):
-            batch.append(jitter(image, rng))
-            batch_src.append(i)
+        if shrunk:
+            for _ in range(SHRINK_COPIES[int(label)]):
+                batch.append(shrunk_copy(image, rng))
+                batch_src.append(i)
+        else:
+            for _ in range(CORRUPT_COPIES[int(label)]):
+                batch.append(corrupt(image, rng))
+                batch_src.append(i)
+            for _ in range(JITTER_COPIES[int(label)]):
+                batch.append(jitter(image, rng))
+                batch_src.append(i)
         if len(batch) >= chunk:
             flush()
     flush()
@@ -168,6 +192,17 @@ def build_augmented(images, labels, groups, needed, seed=0, chunk=512):
     source = np.asarray(sources, dtype=np.int64)
     return Augmented(blocks, np.arange(len(source)), np.asarray(labels)[source],
                      np.asarray(groups)[source])
+
+
+def merge(first, second):
+    """One view over two sets of copies (either may be None)."""
+    if first is None or second is None:
+        return first if second is None else second
+    blocks = {name: np.concatenate([first.blocks[name][first.rows],
+                                    second.blocks[name][second.rows]]) for name in first.blocks}
+    return Augmented(blocks, np.arange(len(first.rows) + len(second.rows)),
+                     np.concatenate([first.labels, second.labels]),
+                     np.concatenate([first.groups, second.groups]))
 
 
 def select(augmented, keep_groups):

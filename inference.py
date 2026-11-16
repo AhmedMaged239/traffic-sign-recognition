@@ -75,21 +75,17 @@ def image_blocks(images, needed=NEEDED_BLOCKS):
 
 
 class Member:
+    COMPONENTS, C = 256, 10  # PCA size and SVM regularisation shared by all members
+
     def __init__(self, model_id, balanced_calibration=False):
         self.model_id = model_id
         self.blocks = SPECS[model_id]
         self.needed_blocks = set(self.blocks)
         self.balanced_calibration = balanced_calibration
 
-    def fit_blocks(self, blocks, y, fit_indices, calibration_indices, extra=None):
-        """Fit on `fit_indices` (+ optional augmented `extra`, an `augment.Augmented` view of
-        copies of fitting rows), calibrate on `calibration_indices`. Augmented rows are never
-        used for calibration."""
-        if self.model_id == "SP":
-            fit_indices = fit_indices[y[fit_indices] < 3]
-            calibration_indices = calibration_indices[y[calibration_indices] < 3]
-        X = stack(blocks, self.blocks)
-        training, training_labels = X[fit_indices], y[fit_indices]
+    def _fit_estimator(self, X, y, indices, extra):
+        """Scale -> PCA -> RBF SVM on rows `indices` plus the augmented copies in `extra`."""
+        training, training_labels = X[indices], y[indices]
         if extra is not None:
             keep = extra.labels < 3 if self.model_id == "SP" else None
             extra_labels = extra.labels if keep is None else extra.labels[keep]
@@ -97,16 +93,29 @@ class Member:
             training = np.concatenate([training, stack(extra.stacked(self.blocks, keep),
                                                        self.blocks)])
             training_labels = np.concatenate([training_labels, extra_labels])
-        components = min(256, len(training) - 1, training.shape[1])
+        components = min(self.COMPONENTS, len(training) - 1, training.shape[1])
         if components < 1:
             raise ValueError("Insufficient training samples for PCA")
-        self.estimator = Pipeline([
+        estimator = Pipeline([
             ("scale", MemorySafeScaler(copy=False)),
             ("pca", PCA(components, svd_solver="randomized", random_state=0)),
-            ("clf", SVC(C=10, kernel="rbf", gamma="scale", probability=False,
+            ("clf", SVC(C=self.C, kernel="rbf", gamma="scale", probability=False,
                         decision_function_shape="ovr", random_state=42, cache_size=128)),
         ])
-        self.estimator.fit(training, training_labels)
+        return estimator.fit(training, training_labels)
+
+    def fit_blocks(self, blocks, y, fit_indices, calibration_indices, extra=None,
+                   refit_extra=None, refit=False):
+        """Fit on `fit_indices` (+ optional augmented `extra`, an `augment.Augmented` view of
+        copies of fitting rows), calibrate on `calibration_indices`. Augmented rows are never
+        used for calibration. With `refit`, the SVM is then fitted again on the fitting and
+        calibration rows together (+ `refit_extra`, copies of both), keeping the calibrator, so
+        the final classifier has seen every available track."""
+        if self.model_id == "SP":
+            fit_indices = fit_indices[y[fit_indices] < 3]
+            calibration_indices = calibration_indices[y[calibration_indices] < 3]
+        X = stack(blocks, self.blocks)
+        self.estimator = self._fit_estimator(X, y, fit_indices, extra)
         scores = self.estimator.decision_function(X[calibration_indices])
         self.calibrator = LogisticRegression(
             C=1.0, max_iter=2000,
@@ -116,6 +125,9 @@ class Member:
         expected = np.arange(3 if self.model_id == "SP" else 5)
         if not np.array_equal(self.classes_, expected):
             raise ValueError("Missing classes in calibration data")
+        if refit:
+            everything = np.sort(np.concatenate([fit_indices, calibration_indices]))
+            self.estimator = self._fit_estimator(X, y, everything, refit_extra)
         return self
 
     def predict_proba_blocks(self, blocks):
@@ -150,21 +162,26 @@ class SoftVote:
         return self.predict_proba_images(images).argmax(axis=1)
 
 
+def specialist_blend(base, specialist, weight, classes=3):
+    """Where the base predicts one of the first `classes` labels, re-split that probability
+    mass between them using the specialist. Returns a new array."""
+    probabilities = np.array(base, dtype=np.float64)
+    selected = probabilities.argmax(axis=1) < classes
+    mass = probabilities[selected, :classes].sum(axis=1, keepdims=True)
+    probabilities[selected, :classes] = mass * (
+        (1 - weight) * probabilities[selected, :classes] / np.maximum(mass, 1e-15)
+        + weight * np.asarray(specialist)[selected, :classes])
+    return probabilities
+
+
 class Specialist(SoftVote):
     def __init__(self, base, specialist, weight=0.3):
         self.base, self.specialist, self.weight = base, specialist, weight
         super().__init__([base, specialist])
 
     def predict_proba_blocks(self, blocks):
-        probabilities = self.base.predict_proba_blocks(blocks)
-        specialist = self.specialist.predict_proba_blocks(blocks)[:, :3]
-        selected = probabilities.argmax(axis=1) < 3
-        mass = probabilities[selected, :3].sum(axis=1, keepdims=True)
-        probabilities[selected, :3] = mass * (
-            (1 - self.weight) *
-            probabilities[selected, :3] / np.maximum(mass, 1e-15)
-            + self.weight * specialist[selected])
-        return probabilities
+        return specialist_blend(self.base.predict_proba_blocks(blocks),
+                                self.specialist.predict_proba_blocks(blocks), self.weight)
 
 
 def load_model(model_path=MODEL_PATH):
