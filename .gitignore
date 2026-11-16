@@ -95,3 +95,6 @@ Thumbs.db
 Desktop.ini
 [Dd]esktop.ini
 $RECYCLE.BIN/
+
+# External datasets (Step 3 digit model)
+external/
