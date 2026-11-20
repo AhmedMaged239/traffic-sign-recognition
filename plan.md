@@ -224,7 +224,7 @@ test-time views are not.
 **Done.** The defaults in `train.py` are refit, doubled copies (`--extra-aug-seed 1`) and the digit arbiter (`--digit arbiter`).
 
 - **k-fold 5 pooled weighted-F1:** 0.9922 / 0.9920 / 0.9928 on seeds 42 / 7 / 123, mean 0.9923. `main` was 0.9895 (+0.0029). Seed 42 was confirmed end to end.
-- **`model.zip`:** built locally (96 MB) and gitignored.
+- **`model.zip`:** 96 MB, committed.
 - **`predict.py`:** 9.8 s for 2227 images, using the matrix-product SVM decision function, which gives identical predictions. libsvm takes 38.6 s.
 - **`test.py`:** 2250 / 2250, as a sanity check only.
 

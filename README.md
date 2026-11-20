@@ -29,7 +29,7 @@ python gradio_app.py
 ```
 
 ### `train.py` — Model Training
-Trains the T1 ensemble using track-disjoint holdout validation and exports the serialized model bundle to `model.zip`. `model.zip` is not tracked by git: build it locally with this command (about 1–2 hours). By default it trains on two sets of augmented copies (`--extra-aug-seed 1`), refits each SVM on all tracks after calibration, and adds the digit arbiter for 20 vs 30 km/h (`--digit arbiter`).
+Trains the T1 ensemble using track-disjoint holdout validation and exports the serialized model bundle to `model.zip`. The trained `model.zip` (about 96 MB) is committed so `predict.py` works straight from a clone; rebuilding it with this command takes about 1–2 hours. By default it trains on two sets of augmented copies (`--extra-aug-seed 1`), refits each SVM on all tracks after calibration, and adds the digit arbiter for 20 vs 30 km/h (`--digit arbiter`).
 ```bash
 python -m digit_model.fetch_fonts   # once: two OFL fonts for the digit templates (~420 KB)
 python train.py --data-dir "Training Set" --output-zip model.zip

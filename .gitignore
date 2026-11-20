@@ -36,9 +36,6 @@ GTSRB_Final_Test_GT.zip
 *.pth
 *.onnx
 
-# Trained model artifact: built locally by train.py (see /retrain), not tracked
-model.zip
-
 # Archive files (ignore all zips/tars, but keep model.zip if needed for submission)
 *.tar.gz
 *.tgz

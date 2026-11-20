@@ -16,7 +16,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Model artifact
 
-- `model.zip` is gitignored and built locally (`train.py --output-zip model.zip --cache-dir .cache`, about 1–2 h). After any change to `features.py`, `inference.py` (`SPECS`, `Member`, `Specialist`, `DigitSplit`), `digit_model/` or training logic, rebuild it (see `/retrain`).
+- `model.zip` is committed (the grader runs `predict.py` from a clone) and must stay in sync with the code. Build it with `train.py --output-zip model.zip --cache-dir .cache` (about 1–2 h). After any change to `features.py`, `inference.py` (`SPECS`, `Member`, `Specialist`, `DigitSplit`), `digit_model/` or training logic, retrain and commit the new `model.zip` (see `/retrain`). It is about 96 MB, close to GitHub's 100 MB per-file limit: check the size before committing, and don't commit it more often than needed (each version stays in the history).
 - `train.py` defaults: refit after calibration, doubled augmented copies (`--extra-aug-seed 1`) and the digit arbiter (`--digit arbiter`). `--no-augment` turns all three off and reproduces the original T1.
 - The digit arbiter (`digit_model/evidence.py`, wrapped by `inference.DigitSplit`) is fitted on calibration-track rows only; its digit SVM may use outside digit data, the main members may not (they train on `Training Set/` only). The font-template block N needs two OFL fonts in `external/digits/raw/fonts/` at training time (`.venv/bin/python -m digit_model.fetch_fonts`, ~420 KB, hash-checked); the rendered templates are stored in the payload, so `predict.py` needs no fonts.
 - `load_model` refuses artifacts built with a different scikit-learn version, so retrain after any sklearn upgrade.

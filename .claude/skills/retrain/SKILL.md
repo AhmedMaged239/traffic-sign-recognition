@@ -1,6 +1,6 @@
 ---
 name: retrain
-description: Retrain the T1 ensemble, verify it with track-grouped k-fold CV (the primary metric) and via predict.py, and rebuild the local model.zip. Use after any change to features.py, inference.py, augment.py, train.py, digit_model/, or a scikit-learn upgrade, so model.zip matches the code.
+description: Retrain the T1 ensemble, verify it with track-grouped k-fold CV (the primary metric) and via predict.py, and stage the new model.zip. Use after any change to features.py, inference.py, augment.py, train.py, digit_model/, or a scikit-learn upgrade, so the committed model.zip matches the code.
 ---
 
 Retrain and verify `model.zip`. Run from the repo root. Optional extra args for `train.py`: $ARGUMENTS
@@ -24,6 +24,6 @@ Retrain and verify `model.zip`. Run from the repo root. Optional extra args for 
 
 6. **Optional sanity check only.** `test.py` with the official GTSRB zips. Don't use it to decide anything: its images are measurably closer to the training tracks than independent signs would be.
 
-7. **Check the artifact.** `model.zip` must contain exactly `model.joblib` and `model.sha256`. It is gitignored (built locally, never committed). When committing the code change, do so only if the user asked, and put the sklearn version and the k-fold weighted-F1 in the message.
+7. **Stage.** Check that `model.zip` contains exactly `model.joblib` and `model.sha256` and is under 100 MB (GitHub's per-file limit; it is about 96 MB now), then `git add model.zip`. Commit only if the user asked for it, and put the sklearn version and the k-fold weighted-F1 in the message.
 
-Finish with a short report: the k-fold weighted-F1 before/after, sklearn version, prediction runtime, and the `model.zip` size.
+Finish with a short report: the k-fold weighted-F1 before/after, sklearn version, prediction runtime, the `model.zip` size, and whether it is staged.

@@ -92,7 +92,7 @@ Tried and rejected, with every number in `plan.md` §8:
 
 ## 3. Artifact and prediction
 
-- **`model.zip`:** 96.1 MB, containing exactly `model.joblib` and `model.sha256`, built with scikit-learn 1.6.1. The round-trip `assert_allclose` check passed. The file is gitignored now, so build it locally with the command above (about 1 h 15 min).
+- **`model.zip`:** 96.1 MB, containing exactly `model.joblib` and `model.sha256`, built with scikit-learn 1.6.1. The round-trip `assert_allclose` check passed. It is committed. Rebuilding it with the command above takes about 1 h 15 min.
 - **`predict.py`:** run on 2227 Training Set images (all 5 classes). The header is `file_name,class` and every label is an integer from 0 to 4. Peak memory is 420 MB.
 
 | Model | Wall time, 2227 images |
@@ -113,5 +113,5 @@ This is not used to decide anything. Its images sit measurably closer to the tra
 ## 4. Side effects
 
 - **Old model:** the local `model.zip` was overwritten. The previous one (the old holdout-calibrated model from `main`) is saved as `.cache/model-prerefit-backup.zip`.
-- **Untracked:** `model.zip` is no longer tracked by git (`.gitignore`, plus `git rm --cached`).
+- **Committed:** the new `model.zip` replaces the committed one (96 MB, under GitHub's 100 MB limit).
 - **Fonts:** the font files are in `external/digits/raw/fonts/` (gitignored). `python -m digit_model.fetch_fonts` downloads them and checks their hashes. They are needed for training only.
