@@ -68,15 +68,27 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("oof", type=Path)
     parser.add_argument("--digit", type=Path, action="append", default=[])
+    parser.add_argument("--swap", type=Path, action="append", default=[],
+                        help="tools/member_experiment.py output: replace that member's "
+                             "probabilities (identity view) before scoring")
+    parser.add_argument("--brief", action="store_true", help="Only the baseline line")
     args = parser.parse_args(argv)
     data = np.load(args.oof)
     labels, P = data["labels"], data["probabilities"].astype(np.float64)
+    member_names = [str(m) for m in data["members"]]
+    for path in args.swap:
+        swapped = np.load(path)
+        assert np.array_equal(swapped["labels"], labels) and int(swapped["seed"]) == int(data["seed"])
+        P[:, member_names.index(str(swapped["target"]))] = swapped["probabilities"]
+        print(f"swapped in {path.name} for member {swapped['target']} (all views get the identity view)")
     views = [str(v) for v in data["views"]]
     assert [str(m) for m in data["members"]] == ["M0", "M1", "M4", "M2", "SP"]
     per_view = np.stack([ensemble(P[v]) for v in range(len(views))])
     print(f"== {args.oof.name} (seed {int(data['seed'])}) ==")
     base = per_view[0]
     show("baseline", base, labels)
+    if args.brief:
+        return 0
     for m, name in enumerate(data["members"]):
         show(f"  member {name} alone", P[0, m], labels)
     print("-- specialist weight")

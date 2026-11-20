@@ -27,6 +27,7 @@ class DigitModel:
         given (the fitting and calibration tracks together), the classifier is then fitted
         again on them and the calibrator is kept."""
         self.estimator = self._fit_estimator(X, y)
+        self._pre_refit = self.estimator  # kept for score dumps (train.py --save-scores)
         self.calibrator = LogisticRegression(C=1.0, max_iter=2000, class_weight="balanced")
         self.calibrator.fit(self._scores(calibration_X), calibration_y)
         if not np.array_equal(self.calibrator.classes_, np.arange(3)):
@@ -54,6 +55,16 @@ class DigitModel:
         if self.kind == "svc":
             return self.estimator.decision_function(X)
         return np.log(np.clip(self.estimator.predict_proba(X), 1e-6, 1.0))
+
+    def raw_scores(self, X):
+        return self._scores(X)
+
+    def pre_refit_scores(self, X):
+        estimator, self.estimator = self.estimator, self._pre_refit
+        try:
+            return self._scores(X)
+        finally:
+            self.estimator = estimator
 
     def predict_proba(self, X):
         """Columns: P("2"), P("3"), P(other)."""

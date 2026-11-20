@@ -30,3 +30,28 @@ def patch_features(patch):
 def digit_block(image48_bgr):
     """Feature block "D": the tens-digit patch of a 48x48 sign."""
     return patch_features(patch_from_sign(image48_bgr))
+
+
+# ---- Block "N": font-template matching of the tens digit (no training data involved) ----
+# Templates are rendered from open road-style fonts (see templates.py) and stored in the model,
+# so prediction needs no font files. Chosen for speed: 16 templates, about 1.4 ms per image.
+NCC_UPSAMPLE = 1.5
+NCC_SEARCH = (8, 8, 30, 40)  # x0, y0, x1, y1 on the 48x48 canvas: the tens digit and margin
+N_DIM = 3
+
+
+def ncc_block(image48_bgr, templates):
+    """[best NCC with a "2", best NCC with a "3", their difference] over shifts and sizes."""
+    grey = cv2.cvtColor(image48_bgr, cv2.COLOR_BGR2GRAY)
+    side = round(48 * NCC_UPSAMPLE)
+    big = cv2.resize(grey, (side, side), interpolation=cv2.INTER_CUBIC).astype(np.float32)
+    x0, y0, x1, y1 = (round(v * NCC_UPSAMPLE) for v in NCC_SEARCH)
+    region = big[y0:y1, x0:x1]
+    best = []
+    for digit in ("2", "3"):
+        scores = [cv2.minMaxLoc(cv2.matchTemplate(region, t, cv2.TM_CCOEFF_NORMED))[1]
+                  for t in templates[digit]]
+        best.append(max(scores))
+    values = np.array([best[0], best[1], best[1] - best[0]], np.float32)
+    # A flat region (fully occluded or blank) gives NaN or inf correlations: treat as no match.
+    return np.nan_to_num(values, nan=0.0, posinf=0.0, neginf=0.0)

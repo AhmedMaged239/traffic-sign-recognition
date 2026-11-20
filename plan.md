@@ -144,6 +144,12 @@ Pooled OOF over 6960 images. "20↔30" and "30↔NP" are error counts in both di
 | refit + TTA geometric+CLAHE + digit B w0.3 | 42 / 7 / 123 | 0.9900 / 0.9905 / 0.9919 | 0.917 / 0.920 / 0.942 | 69 / 66 / 56 | 31 / 30 / 21 | 23 / 20 / 22 | rejected: seed 42 is worse than refit alone, so the two-seed gain was noise |
 | refit + digit B w0.3 | 42 / 7 / 123 | 0.9905 / 0.9903 / 0.9908 | 0.917 / 0.920 / 0.923 | 66 / 67 / 64 | | | rejected: +0.0001 over refit |
 | refit + doubled augmentation, member M1 only swapped (`--extra-aug-seed 1`) | 7 | 0.9908 | | 64 | 30 | 19 | promising (M1 alone 80 → 73 errors); M1 on seeds 42/123 and M0 on seed 7 running |
+| **refit + doubled augmentation, all members (`--extra-aug-seed 1`)** (2026-11-19/20) | 42 / 7 / 123 | 0.9913 / 0.9909 / 0.9912 | 0.918 / 0.918 / 0.923 | 60 / 63 / 61 | 31 / 31 / 29 | 17 / 18 / 17 | **kept** (default): mean +0.0007 over refit, every seed better; class-0 F1 −0.002 on seed 123 alone, recovered by the arbiter below |
+| + digit (F): SP calibrator gets digit SVM scores + NCC (standardised) | 42 / 7 / 123 | 0.9919 / 0.9909 / 0.9917 | | 56 / 63 / 58 | | | rejected: no gain on seed 7; all-member (F) worse than SP-only |
+| + digit (P): re-split 20/30 with the digit's own P(2), weight 0.3 | 42 / 7 / 123 | 0.9922 / 0.9915 / 0.9921 | | 54 / 59 / 55 | | | passes, but below the arbiter on 2 of 3 seeds |
+| **+ digit arbiter (A)** (`--digit arbiter`): LR on [ensemble 20/30 log-odds, digit SVM D scores, NCC block N] | 42 / 7 / 123 | **0.9922 / 0.9920 / 0.9928** | 0.930 / 0.935 / 0.948 | 54 / 55 / 50 | 25 / 23 / 18 | 17 / 18 / 17 | **kept** (default): mean +0.0012 over doubled copies, every seed better, class-0 F1 up on every seed. Seed 42: 24 predictions changed, 15 fixed, 9 broken |
+| digit arbiter with rendered font digits as extra digit-SVM rows | 42 / 7 / 123 | 0.9920 / 0.9919 / 0.9935 | | 55 / 56 / 45 | | | not kept: worse on 2 of 3 seeds (pre-registered rule: a source must help on every seed) |
+| **end-to-end check**: `train.py --k-fold 5 --seed 42` with both defaults on | 42 | **0.9922** | 0.930 | 54 | 25 | 17 | matches the offline replay (54 errors); every overlap check 0 |
 | member weights / class-0 bias (3d) | 42 / 7 / 123 | none better than baseline mean | | | | | rejected |
 
 ## 9. Digit model notes (`digit_model/`)
@@ -213,39 +219,17 @@ test-time views are not.
   washed-out haze, or a small blurred sign. Those are the only realistic targets.
 - Rough headroom: perhaps 10–20 of the 72 errors (about +0.002 weighted-F1) are recoverable at all.
 
-## 12. Current state and next steps (updated 2026-11-16 12:15)
+## 12. Current state (updated 2026-11-20 10:30)
 
-**All processes were stopped at the user's request at 12:13. Nothing is running.**
+**Done.** The defaults in `train.py` are refit, doubled copies (`--extra-aug-seed 1`) and the digit arbiter (`--digit arbiter`).
 
-Kept so far: **3a refit** only (it is the default in `train.py`; `--calibration holdout`
-restores the old behaviour). Rejected: TTA, shrunk copies, free re-weighting, SP with digit
-block, digit model with outside data. Digit model stage B is a consistent but sub-gate gain
-(+0.0006 mean) that shrinks to +0.0001 once refit is on.
+- **k-fold 5 pooled weighted-F1:** 0.9922 / 0.9920 / 0.9928 on seeds 42 / 7 / 123, mean 0.9923. `main` was 0.9895 (+0.0029). Seed 42 was confirmed end to end.
+- **`model.zip`:** built locally (96 MB) and gitignored.
+- **`predict.py`:** 9.8 s for 2227 images, using the matrix-product SVM decision function, which gives identical predictions. libsvm takes 38.6 s.
+- **`test.py`:** 2250 / 2250, as a sanity check only.
 
-State of the working tree (branch `robustness-digit-tta`, nothing committed):
+Full write-up: `report.md`.
 
-- `model.zip` is still the pre-existing retrain of the OLD code (holdout calibration). **No
-  artifact has been trained with refit yet**, so the measured gain is not in `model.zip`.
-- `predict.py` and the inference path are unchanged in behaviour. `inference.py` only gained
-  `specialist_blend` (same maths), `Member.COMPONENTS`/`Member.C` (same defaults) and the
-  optional `refit` argument. `tta.py`, `digit_model/` and `tools/` are not imported by `predict.py`.
-- Interrupted and incomplete (no output file): the candidate final model
-  (`.cache/model-refit.zip`), doubled augmentation for M1 on seeds 42 and 123, the PCA-400 and
-  C screens. Only `.cache/oof/M1_refit_aug2x-7.npz` exists for 3i (seed 7: M1 80 → 73 errors,
-  ensemble with that one member swapped 70 → 64).
-
-To finish with refit alone (about 40 minutes of compute, one job, ~3 GB):
-
-1. `.venv/bin/python train.py --output-zip model.zip --cache-dir .cache`
-2. Follow `/retrain` steps 5–7: predict.py smoke test and timing (baseline 19 s for 2250
-   images, limit ~38 s), check the zip holds exactly `model.joblib` + `model.sha256` and is
-   under 100 MB, `test.py` as a sanity check only.
-3. Update `report.md` (before/after table from section 8), `README.md` and `CLAUDE.md`
-   (refit default, `--calibration`, `--cache-dir`, `--save-oof`, `tools/`, `digit_model/`).
-
-Optional, still open: 3i doubled augmentation (finish M1 on seeds 42 and 123 with
-`tools/member_experiment.py --target M1 --blocks C,A,B,L --seed S --refit --extra-aug-seed 1`;
-run at most two such jobs at once, they need ~4 GB each; if it holds on all three seeds, run
-M0 `C,A,B`, M4 `C,A,B,U`, M2 `H,A,B`, SP `A,B,L` too and check artifact size and predict time
-before adopting). Not started: 3b transplant, 3c red-interior block, 3e PCA/C, 3f part
-members, 3h oversampling.
+Still open, not started:
+- 3b transplant, 3c red-interior block, 3e PCA/C, 3f part members, 3h oversampling.
+- Features aimed at the 30 ↔ no-passing errors (about 17 per seed), which the arbiter does not touch.

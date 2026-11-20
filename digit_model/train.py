@@ -19,11 +19,31 @@ from augment import Augmented, build_augmented, merge, select
 from digit_model.data import SOURCES
 from digit_model.model import OTHER, DigitModel, digit_labels
 from inference import group_holdout, image_blocks
-from train import (ROOT, cached_arrays, check_track_disjoint, digest, load_dataset, source_bytes,
-                   track_folds)
+from train import (
+    ROOT,
+    cached_arrays,
+    check_track_disjoint,
+    digest,
+    load_dataset,
+    source_bytes,
+    track_folds,
+)
 
 EXTERNAL = ROOT / "external"
+FONT_DIR = EXTERNAL / "digits" / "raw" / "fonts"
 DIGIT_CODE = ("digit_model/features.py",)
+
+
+def load_ncc_block(images, hashes, cache_dir):
+    """Block "N" (font-template matching) for every Training Set image. No fitting involved."""
+    from digit_model.templates import FONTS, build_templates
+
+    templates = build_templates(FONT_DIR)
+    digit_model.register(templates)
+    key = digest(source_bytes(*DIGIT_CODE, "digit_model/templates.py"),
+                 *[(FONT_DIR / name).read_bytes() for name in FONTS], *hashes)
+    blocks = cached_arrays(cache_dir, "orig_N", key, lambda: image_blocks(images, ("N",)))
+    return blocks["N"], templates
 
 
 def load_digit_blocks(images, labels, groups, hashes, cache_dir, aug_seed=0, shrunk=False):
@@ -111,6 +131,10 @@ def main(argv=None):
     parser.add_argument("--shrunk-copies", action="store_true",
                         help="Also fit on copies shrunk to distant-sign size")
     parser.add_argument("--save-oof", type=Path, default=None)
+    parser.add_argument("--save-scores", type=Path, default=None,
+                        help="Save raw digit-SVM scores per fold for tools/calib_report.py: "
+                             "from the fit-track model (for calibration rows) and from the "
+                             "refitted model (for validation rows), plus block N")
     args = parser.parse_args(argv)
     names = [] if args.sources == "none" else args.sources.split(",")
     if args.no_in_sample and not names:
@@ -119,7 +143,9 @@ def main(argv=None):
         images, labels, paths, groups, hashes = load_dataset(args.data_dir)
         D, augmented = load_digit_blocks(images, labels, groups, hashes, args.cache_dir,
                                          shrunk=args.shrunk_copies)
+        N = load_ncc_block(images, hashes, args.cache_dir)[0] if args.save_scores else None
         images = None
+        dumps, fold_of = {}, np.zeros(len(labels), dtype=np.int64)
         external = load_external(names, args.cache_dir)
         probabilities = np.zeros((len(labels), 3))
         for fold, train, valid in track_folds(labels, groups, args.k_fold, args.seed):
@@ -136,6 +162,16 @@ def main(argv=None):
             model = DigitModel(args.kind, args.components).fit(
                 X, y, D[calibration], digit_labels(labels[calibration]), *again)
             probabilities[valid] = model.predict_proba(D[valid])
+            fold_of[valid] = fold
+            if args.save_scores is not None:
+                if not args.refit:
+                    parser.error("--save-scores mirrors train.py and needs --refit")
+                # Rows other than this fold's calibration (pre) or validation (post) rows are
+                # never read by tools/calib_report.py; they are stored only to keep the layout
+                # simple (full arrays indexed by row).
+                dumps[f"DIGIT/{fold}/pre_all"] = model.pre_refit_scores(D)
+                dumps[f"DIGIT/{fold}/post_all"] = model.raw_scores(D)
+                dumps[f"DIGIT/{fold}/cal_rows"] = calibration
             print(f"Fold {fold}: fitted on {np.bincount(y, minlength=3).tolist()} rows of "
                   f"[2, 3, other] in {time.time() - started:.0f}s", flush=True)
         report(probabilities, labels,
@@ -146,6 +182,11 @@ def main(argv=None):
             np.savez_compressed(args.save_oof, probabilities=probabilities, labels=labels,
                                 groups=groups, names=np.asarray([p.name for p in paths]))
             print(f"Saved digit OOF probabilities to {args.save_oof}")
+        if args.save_scores is not None:
+            args.save_scores.parent.mkdir(parents=True, exist_ok=True)
+            np.savez_compressed(args.save_scores, labels=labels, groups=groups, fold=fold_of,
+                                seed=args.seed, N=N, sources=np.asarray(names), **dumps)
+            print(f"Saved digit SVM scores and block N to {args.save_scores}")
     return 0
 
 

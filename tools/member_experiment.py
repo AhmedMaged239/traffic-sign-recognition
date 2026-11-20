@@ -19,10 +19,20 @@ from threadpoolctl import threadpool_limits
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
-import inference  # noqa: E402
-from augment import Augmented, merge, select  # noqa: E402
-from train import (cached_arrays, check_track_disjoint, digest, fit_members,  # noqa: E402
-                   load_dataset, slice_blocks, source_bytes, track_folds)
+import inference
+from augment import Augmented, merge, select
+from train import (
+    cached_arrays,
+    check_track_disjoint,
+    digest,
+    drop_calibration_scores,
+    fit_members,
+    fold_scores,
+    load_dataset,
+    slice_blocks,
+    source_bytes,
+    track_folds,
+)
 
 
 def missing():
@@ -38,6 +48,8 @@ def main(argv=None):
     parser.add_argument("--k-fold", type=int, default=5)
     parser.add_argument("--cache-dir", type=Path, default=ROOT / ".cache")
     parser.add_argument("--save-oof", type=Path, required=True)
+    parser.add_argument("--save-scores", type=Path, default=None,
+                        help="Also save raw SVM scores per fold (same format as train.py)")
     parser.add_argument("--refit", action="store_true", help="Same as train.py --calibration refit")
     parser.add_argument("--components", type=int, default=None, help="PCA components (default 256)")
     parser.add_argument("--C", type=float, default=None, help="SVM C (default 10)")
@@ -77,18 +89,27 @@ def main(argv=None):
         if args.C is not None:
             inference.Member.C = args.C
         probabilities = np.zeros((len(labels), 5))
+        scores, fold_of = {}, np.zeros(len(labels), dtype=np.int64)
         for fold, train, valid in track_folds(labels, groups, args.k_fold, args.seed):
             fold_augmented = select(augmented, set(groups[train]))
             check_track_disjoint(fold_augmented, groups[valid], f"fold {fold} validation")
             members, _, _ = fit_members(slice_blocks(blocks, train), labels[train],
                                         groups[train], fold_augmented, True, [args.target],
                                         args.refit)
+            fold_of[valid] = fold
+            scores.update(fold_scores(members, train, slice_blocks(blocks, valid), fold))
+            drop_calibration_scores(members)
             probabilities[valid] = members[args.target].predict_proba_blocks(
                 slice_blocks(blocks, valid))
         args.save_oof.parent.mkdir(parents=True, exist_ok=True)
         np.savez_compressed(args.save_oof, probabilities=probabilities, labels=labels,
                             target=args.target, blocks=np.asarray(names), seed=args.seed)
         print(f"Saved {args.target} with blocks {names} to {args.save_oof}")
+        if args.save_scores is not None:
+            args.save_scores.parent.mkdir(parents=True, exist_ok=True)
+            np.savez_compressed(args.save_scores, labels=labels, groups=groups, fold=fold_of,
+                                seed=args.seed, members=np.asarray([args.target]), **scores)
+            print(f"Saved {args.target} SVM scores to {args.save_scores}")
     return 0
 
 
