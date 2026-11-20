@@ -29,13 +29,16 @@ python gradio_app.py
 ```
 
 ### `train.py` — Model Training
-Trains the T1 ensemble using track-disjoint holdout validation and exports the serialized model bundle to `model.zip`.
+Trains the T1 ensemble using track-disjoint holdout validation and exports the serialized model bundle to `model.zip`. The trained `model.zip` (about 96 MB) is committed so `predict.py` works straight from a clone; rebuilding it with this command takes about 1–2 hours. By default it trains on two sets of augmented copies (`--extra-aug-seed 1`), refits each SVM on all tracks after calibration, and adds the digit arbiter for 20 vs 30 km/h (`--digit arbiter`).
 ```bash
+python -m digit_model.fetch_fonts   # once: two OFL fonts for the digit templates (~420 KB)
 python train.py --data-dir "Training Set" --output-zip model.zip
 ```
 *Optional flags:*
 - `--val-split 0.2`: Validation fraction (default: `0.2`).
-- `--k-fold 5`: Run track-grouped K-fold cross-validation.
+- `--k-fold 5`: Run track-grouped K-fold cross-validation (the primary metric; evaluation only unless `--output-zip` is given).
+- `--cache-dir .cache`: Cache feature blocks between runs.
+- `--digit {arbiter,split,none}`, `--extra-aug-seed {1,none}`: Digit evidence mode and the second set of augmented copies.
 - `--eval`: Print training error on the full dataset.
 
 ### `test.py` — External & Official Evaluation
@@ -57,6 +60,9 @@ Evaluates `model.zip` performance (Accuracy, Macro/Weighted F1, Confusion Matrix
 
 - **`features.py`**: Shared image preprocessing (48×48 resize, local contrast normalization) and feature extractors (HOG blocks, color channels, LBP).
 - **`inference.py`**: Model architecture definition, probability calibration, artifact loading from `model.zip`, and prediction pipeline.
+- **`augment.py`**: Training-time corruption/jitter copies (imported by `train.py` only).
+- **`digit_model/`**: Digit evidence for 20 vs 30 km/h: an SVM on the tens-digit crop (block D) and font-template matching (block N, fonts in `external/digits/raw/fonts/`), combined by a logistic arbiter fitted on calibration tracks (`evidence.py`).
+- **`tools/`**: Offline analysis of saved CV outputs (`oof_report.py`, `calib_report.py`, `member_experiment.py`).
 
 ---
 

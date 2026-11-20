@@ -18,6 +18,7 @@ from sklearn.linear_model import LogisticRegression
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import StandardScaler
 from sklearn.svm import SVC
+from sklearn.utils.multiclass import _ovr_decision_function
 from threadpoolctl import threadpool_limits
 
 from features import extract_blocks, read_image, stack
@@ -74,22 +75,47 @@ def image_blocks(images, needed=NEEDED_BLOCKS):
     return {name: np.stack([row[name] for row in rows]) for name in names}
 
 
+def svm_decision_function(pipeline, X, chunk=256):
+    """`pipeline.decision_function(X)` for a fitted [transforms ->] multiclass RBF SVC with
+    decision_function_shape="ovr", computed with matrix products instead of libsvm's per-pair
+    kernel loop: same values to ~1e-7, about 7x faster single-threaded. Prediction only;
+    training keeps libsvm's scores for the calibrators."""
+    svc = pipeline[-1]
+    if (not isinstance(svc, SVC) or svc.kernel != "rbf" or len(svc.classes_) < 3
+            or svc.decision_function_shape != "ovr"):
+        return pipeline.decision_function(X)
+    sv, coef, intercept, gamma = svc.support_vectors_, svc.dual_coef_, svc.intercept_, svc._gamma
+    sv_norms = (sv * sv).sum(axis=1)
+    starts = np.concatenate([[0], np.cumsum(svc.n_support_)])
+    n_classes = len(svc.classes_)
+    out = []
+    for start in range(0, len(X), chunk):
+        Z = pipeline[:-1].transform(np.array(X[start:start + chunk], copy=True))
+        distances = (Z * Z).sum(axis=1)[:, None] - 2 * Z @ sv.T + sv_norms[None, :]
+        K = np.exp(-gamma * np.maximum(distances, 0))
+        pairs, p = [], 0
+        for i in range(n_classes):  # libsvm's one-vs-one layout of dual_coef_
+            for j in range(i + 1, n_classes):
+                si, sj = slice(starts[i], starts[i + 1]), slice(starts[j], starts[j + 1])
+                pairs.append(K[:, si] @ coef[j - 1, si] + K[:, sj] @ coef[i, sj] + intercept[p])
+                p += 1
+        pairs = np.stack(pairs, axis=1)
+        out.append(_ovr_decision_function(pairs < 0, -pairs, n_classes))
+    return np.concatenate(out)
+
+
 class Member:
+    COMPONENTS, C = 256, 10  # PCA size and SVM regularisation shared by all members
+
     def __init__(self, model_id, balanced_calibration=False):
         self.model_id = model_id
         self.blocks = SPECS[model_id]
         self.needed_blocks = set(self.blocks)
         self.balanced_calibration = balanced_calibration
 
-    def fit_blocks(self, blocks, y, fit_indices, calibration_indices, extra=None):
-        """Fit on `fit_indices` (+ optional augmented `extra`, an `augment.Augmented` view of
-        copies of fitting rows), calibrate on `calibration_indices`. Augmented rows are never
-        used for calibration."""
-        if self.model_id == "SP":
-            fit_indices = fit_indices[y[fit_indices] < 3]
-            calibration_indices = calibration_indices[y[calibration_indices] < 3]
-        X = stack(blocks, self.blocks)
-        training, training_labels = X[fit_indices], y[fit_indices]
+    def _fit_estimator(self, X, y, indices, extra):
+        """Scale -> PCA -> RBF SVM on rows `indices` plus the augmented copies in `extra`."""
+        training, training_labels = X[indices], y[indices]
         if extra is not None:
             keep = extra.labels < 3 if self.model_id == "SP" else None
             extra_labels = extra.labels if keep is None else extra.labels[keep]
@@ -97,16 +123,29 @@ class Member:
             training = np.concatenate([training, stack(extra.stacked(self.blocks, keep),
                                                        self.blocks)])
             training_labels = np.concatenate([training_labels, extra_labels])
-        components = min(256, len(training) - 1, training.shape[1])
+        components = min(self.COMPONENTS, len(training) - 1, training.shape[1])
         if components < 1:
             raise ValueError("Insufficient training samples for PCA")
-        self.estimator = Pipeline([
+        estimator = Pipeline([
             ("scale", MemorySafeScaler(copy=False)),
             ("pca", PCA(components, svd_solver="randomized", random_state=0)),
-            ("clf", SVC(C=10, kernel="rbf", gamma="scale", probability=False,
+            ("clf", SVC(C=self.C, kernel="rbf", gamma="scale", probability=False,
                         decision_function_shape="ovr", random_state=42, cache_size=128)),
         ])
-        self.estimator.fit(training, training_labels)
+        return estimator.fit(training, training_labels)
+
+    def fit_blocks(self, blocks, y, fit_indices, calibration_indices, extra=None,
+                   refit_extra=None, refit=False):
+        """Fit on `fit_indices` (+ optional augmented `extra`, an `augment.Augmented` view of
+        copies of fitting rows), calibrate on `calibration_indices`. Augmented rows are never
+        used for calibration. With `refit`, the SVM is then fitted again on the fitting and
+        calibration rows together (+ `refit_extra`, copies of both), keeping the calibrator, so
+        the final classifier has seen every available track."""
+        if self.model_id == "SP":
+            fit_indices = fit_indices[y[fit_indices] < 3]
+            calibration_indices = calibration_indices[y[calibration_indices] < 3]
+        X = stack(blocks, self.blocks)
+        self.estimator = self._fit_estimator(X, y, fit_indices, extra)
         scores = self.estimator.decision_function(X[calibration_indices])
         self.calibrator = LogisticRegression(
             C=1.0, max_iter=2000,
@@ -116,13 +155,19 @@ class Member:
         expected = np.arange(3 if self.model_id == "SP" else 5)
         if not np.array_equal(self.classes_, expected):
             raise ValueError("Missing classes in calibration data")
+        # Pre-refit scores of the calibration rows, for offline calibrator experiments
+        # (train.py --save-scores). Transient: train.py drops them before packaging.
+        self._calibration = (calibration_indices, scores)
+        if refit:
+            everything = np.sort(np.concatenate([fit_indices, calibration_indices]))
+            self.estimator = self._fit_estimator(X, y, everything, refit_extra)
         return self
 
     def predict_proba_blocks(self, blocks):
         X = stack(blocks, self.blocks)
         if hasattr(self, "calibrator"):
             probabilities = self.calibrator.predict_proba(
-                self.estimator.decision_function(X))
+                svm_decision_function(self.estimator, X))
         else:
             probabilities = self.estimator.predict_proba(X)
         result = np.zeros((len(X), 5), dtype=np.float64)
@@ -150,21 +195,51 @@ class SoftVote:
         return self.predict_proba_images(images).argmax(axis=1)
 
 
+def specialist_blend(base, specialist, weight, classes=3):
+    """Where the base predicts one of the first `classes` labels, re-split that probability
+    mass between them using the specialist. Returns a new array."""
+    probabilities = np.array(base, dtype=np.float64)
+    selected = probabilities.argmax(axis=1) < classes
+    mass = probabilities[selected, :classes].sum(axis=1, keepdims=True)
+    probabilities[selected, :classes] = mass * (
+        (1 - weight) * probabilities[selected, :classes] / np.maximum(mass, 1e-15)
+        + weight * np.asarray(specialist)[selected, :classes])
+    return probabilities
+
+
 class Specialist(SoftVote):
     def __init__(self, base, specialist, weight=0.3):
         self.base, self.specialist, self.weight = base, specialist, weight
         super().__init__([base, specialist])
 
     def predict_proba_blocks(self, blocks):
-        probabilities = self.base.predict_proba_blocks(blocks)
-        specialist = self.specialist.predict_proba_blocks(blocks)[:, :3]
-        selected = probabilities.argmax(axis=1) < 3
-        mass = probabilities[selected, :3].sum(axis=1, keepdims=True)
-        probabilities[selected, :3] = mass * (
-            (1 - self.weight) *
-            probabilities[selected, :3] / np.maximum(mass, 1e-15)
-            + self.weight * specialist[selected])
-        return probabilities
+        return specialist_blend(self.base.predict_proba_blocks(blocks),
+                                self.specialist.predict_proba_blocks(blocks), self.weight)
+
+
+class DigitSplit(SoftVote):
+    """Where `model` predicts 20 or 30 km/h, re-split that probability mass using the digit
+    evidence (digit_model/evidence.py). "split" mode blends the evidence's P(20 | 20 or 30) in
+    with weight `weight`; "arbiter" mode replaces the split with it (the arbiter already sees
+    the model's own 20-vs-30 log-odds)."""
+
+    def __init__(self, model, evidence, weight=0.3):
+        self.model, self.evidence, self.weight = model, evidence, weight
+        self.members = [model]
+        self.needed_blocks = set(model.needed_blocks) | set(evidence.blocks)
+        self.classes_ = VALID_CLASSES.copy()
+
+    def predict_proba_blocks(self, blocks):
+        probabilities = self.model.predict_proba_blocks(blocks)
+        share = self.evidence.share(blocks, probabilities)
+        split = np.zeros_like(probabilities)
+        split[:, 0], split[:, 1] = share, 1 - share
+        weight = 1.0 if self.evidence.mode == "arbiter" else self.weight
+        return specialist_blend(probabilities, split, weight, classes=2)
+
+    def predict_proba_images(self, images):
+        self.evidence.register()  # blocks D and N must be known before extraction
+        return super().predict_proba_images(images)
 
 
 def load_model(model_path=MODEL_PATH):
@@ -181,9 +256,14 @@ def load_model(model_path=MODEL_PATH):
         raise ValueError(
             "Unsupported artifact or scikit-learn version; retrain locally")
     model = payload["model"]
-    if (not isinstance(model, Specialist) or model.weight != 0.3
-            or [m.model_id for m in model.base.members] != list(SPECS)[:4]
-            or model.specialist.model_id != "SP"):
+    ensemble = model.model if isinstance(model, DigitSplit) else model
+    if isinstance(model, DigitSplit) and (
+            model.evidence.mode not in ("split", "arbiter") or model.weight != 0.3
+            or not hasattr(model.evidence, "share_model")):
+        raise ValueError("Unexpected digit evidence")
+    if (not isinstance(ensemble, Specialist) or ensemble.weight != 0.3
+            or [m.model_id for m in ensemble.base.members] != list(SPECS)[:4]
+            or ensemble.specialist.model_id != "SP"):
         raise ValueError("Unexpected T1 ensemble")
     return model
 

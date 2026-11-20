@@ -98,3 +98,6 @@ $RECYCLE.BIN/
 
 # External datasets (Step 3 digit model)
 external/
+
+# Local feature caches, OOF dumps and logs
+.cache/
