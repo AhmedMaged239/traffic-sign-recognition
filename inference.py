@@ -5,6 +5,7 @@ from __future__ import annotations
 import csv
 import hashlib
 import io
+import logging
 import math
 import re
 import zipfile
@@ -25,6 +26,10 @@ from features import extract_blocks, read_image, stack
 
 MODEL_PATH = Path(__file__).resolve().parent / "model.zip"
 VALID_CLASSES = np.arange(5)
+# Class given to an image that cannot be decoded: the most frequent training class
+# (1 = 2220 of 6960 images), so one bad file costs one row instead of the whole CSV.
+FALLBACK_CLASS = 1
+logger = logging.getLogger(__name__)
 SPECS = {"M0": ("C", "A", "B"), "M1": ("C", "A", "B", "L"),
          "M4": ("C", "A", "B", "U"), "M2": ("H", "A", "B"),
          "SP": ("A", "B", "L")}
@@ -294,9 +299,19 @@ def predict_files(model, files, batch_size=64):
     with threadpool_limits(limits=1):
         for start in range(0, len(files), batch_size):
             batch = files[start:start + batch_size]
-            images = [read_image(path) for path in batch]
-            labels[start:start + len(batch)] = validate_predictions(
-                model.predict_images(images), len(batch))
+            images, readable = [], []
+            for index, path in enumerate(batch):
+                try:
+                    images.append(read_image(path))
+                    readable.append(index)
+                except Exception as error:  # any decode failure (cv2.error, OSError, ...)
+                    logger.warning("%s: %s; predicting class %d",
+                                   Path(path).name, error, FALLBACK_CLASS)
+            batch_labels = np.full(len(batch), FALLBACK_CLASS, dtype=np.int64)
+            if images:
+                batch_labels[readable] = validate_predictions(
+                    model.predict_images(images), len(images))
+            labels[start:start + len(batch)] = batch_labels
     return labels
 
 
