@@ -268,11 +268,15 @@ def load_model(model_path=MODEL_PATH):
     return model
 
 
+IMAGE_EXTENSIONS = {".png", ".ppm", ".jpg", ".jpeg", ".bmp", ".tif", ".tiff", ".webp"}
+
+
 def list_input_images(input_dir):
     input_dir = Path(input_dir)
     if not input_dir.is_dir():
         raise NotADirectoryError(input_dir)
-    return sorted(p for p in input_dir.iterdir() if p.is_file() and p.name.endswith(".png"))
+    return sorted(p for p in input_dir.iterdir()
+                  if p.is_file() and p.suffix.lower() in IMAGE_EXTENSIONS)
 
 
 def validate_predictions(predictions, count):
