@@ -21,6 +21,7 @@ from digit_model.model import OTHER, DigitModel, digit_labels
 from inference import group_holdout, image_blocks
 from train import (
     ROOT,
+    augment_counts,
     cached_arrays,
     check_track_disjoint,
     digest,
@@ -60,7 +61,8 @@ def load_digit_blocks(images, labels, groups, hashes, cache_dir, aug_seed=0, shr
             return {**built.blocks, "_labels": built.labels, "_groups": built.groups}
 
         copies = dict(cached_arrays(cache_dir, name,
-                                    digest(key, source_bytes("augment.py"), aug_seed),
+                                    digest(key, source_bytes("augment.py"), aug_seed,
+                                           augment_counts()),
                                     build_copies))
         copy_labels, copy_groups = (np.asarray(copies.pop(k)) for k in ("_labels", "_groups"))
         return Augmented(copies, np.arange(len(copy_labels)), copy_labels, copy_groups)

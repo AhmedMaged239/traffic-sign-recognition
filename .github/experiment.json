@@ -1,0 +1,7 @@
+{
+  "name": "smoke",
+  "seeds": [42],
+  "folds": [1, 2, 3, 4, 5],
+  "args": "",
+  "stress": true
+}

@@ -44,6 +44,13 @@ from inference import (
 ROOT = Path(__file__).resolve().parent
 
 
+def augment_counts():
+    """Copy counts per class, part of every augmentation cache key (they can be overridden)."""
+    import augment
+
+    return repr((augment.CORRUPT_COPIES, augment.JITTER_COPIES, augment.SHRINK_COPIES))
+
+
 def pixel_hash(image):
     return hashlib.sha256(str(image.shape).encode() + image.tobytes()).hexdigest()
 
@@ -258,9 +265,31 @@ def track_folds(labels, groups, k, seed):
                np.flatnonzero(np.isin(groups, unique[valid_groups])))
 
 
+def stress_outputs(model, members, images, indices, labels, prefix):
+    """Predictions of the assembled `model` (and each member's probabilities) on `images[i]`,
+    i in `indices`, clean and under every shift of tools/stress.py. Evaluation only."""
+    from tools.stress import SHIFTS, shifted
+
+    needed = sorted(model.needed_blocks)
+    out = {f"{prefix}/labels": labels[indices]}
+    for name in ("clean", *SHIFTS):
+        started = time.time()
+        views = ([images[i] for i in indices] if name == "clean"
+                 else shifted(images, name, indices))
+        view_blocks = image_blocks(views, needed)
+        out[f"{prefix}/{name}/pred"] = model.predict_blocks(view_blocks)
+        out[f"{prefix}/{name}/members"] = np.stack(
+            [m.predict_proba_blocks(view_blocks) for m in members.values()]).astype(np.float32)
+        wrong = (out[f"{prefix}/{name}/pred"] != labels[indices]).mean()
+        print(f"  {prefix} {name:<10} error {wrong:.4f} ({time.time() - started:.0f}s)",
+              flush=True)
+    return out
+
+
 def run_k_fold_cv(blocks, labels, groups, k, seed=42, augmented=None,
                   balanced_calibration=True, member_ids=None, views=None, save_oof=None,
-                  names=None, refit=False, save_scores=None, digit=None):
+                  names=None, refit=False, save_scores=None, digit=None, only_fold=None,
+                  fold_out=None, stress_images=None, external=None):
     """Track-grouped k-fold. `views` maps a test-time view name to the feature blocks of every
     image under that view; `save_oof` stores each member's out-of-fold probabilities for every
     view, so ensembling variants can be scored later without refitting. `save_scores` stores
@@ -274,6 +303,8 @@ def run_k_fold_cv(blocks, labels, groups, k, seed=42, augmented=None,
     fold_of = np.zeros(len(labels), dtype=np.int64)
     scores = {}
     for fold, train, valid in track_folds(labels, groups, k, seed):
+        if only_fold is not None and fold != only_fold:
+            continue
         fold_of[valid] = fold
         fold_augmented = select(augmented, set(groups[train]))
         check_track_disjoint(fold_augmented, groups[valid], f"fold {fold} validation")
@@ -300,6 +331,28 @@ def run_k_fold_cv(blocks, labels, groups, k, seed=42, augmented=None,
             predictions[valid] = model.predict_blocks(slice_blocks(blocks, valid))
             evaluate_predictions(
                 predictions[valid], labels[valid], f"Track-disjoint fold {fold}")
+        if fold_out is not None:
+            out = {"fold": fold, "seed": seed, "k": k, "valid": valid, "train": train,
+                   "labels": labels, "groups": groups, "members": np.asarray(member_ids),
+                   "member_probs": probabilities[0][:, valid]}
+            out.update({f"scores/{key}": value for key, value in scores.items()
+                        if f"/{fold}/" in key})
+            if complete:
+                out["pred"] = predictions[valid]
+                out["train_pred"] = model.predict_blocks(slice_blocks(blocks, train))
+                if stress_images is not None:
+                    out.update(stress_outputs(model, members, stress_images, valid, labels,
+                                              "stress"))
+                if external is not None:
+                    ext_images, ext_labels = external
+                    out.update(stress_outputs(model, members, ext_images,
+                                              np.arange(len(ext_labels)), ext_labels,
+                                              "external"))
+            fold_out = Path(fold_out)
+            fold_out.parent.mkdir(parents=True, exist_ok=True)
+            np.savez_compressed(fold_out, **out)
+            print(f"Saved fold {fold} outputs to {fold_out}", flush=True)
+            return None
     if save_oof is not None:
         save_oof = Path(save_oof)
         save_oof.parent.mkdir(parents=True, exist_ok=True)
@@ -383,7 +436,36 @@ def main(argv=None):
     parser.add_argument("--members", default=None,
                         help="With --k-fold: comma-separated subset of members to fit "
                              "(evaluation only, no ensemble and no final fit)")
+    parser.add_argument("--fold", type=int, default=None,
+                        help="With --k-fold: run only this fold (1-based) and save its outputs "
+                             "to --fold-out (tools/merge_folds.py stitches the folds)")
+    parser.add_argument("--fold-out", type=Path, default=None)
+    parser.add_argument("--stress", action="store_true",
+                        help="With --fold: also predict the fold's validation images under "
+                             "every shift of tools/stress.py")
+    parser.add_argument("--external-zips", nargs=2, type=Path, default=None,
+                        metavar=("IMAGES_ZIP", "LABELS_ZIP"),
+                        help="With --fold --stress: also score the official GTSRB test images "
+                             "(evaluation only, never trained on)")
+    parser.add_argument("--member-c", type=float, default=None,
+                        help="Override the SVM C of every member (audit)")
+    parser.add_argument("--class0-copies", default=None, metavar="CORRUPT,JITTER",
+                        help="Override class 0's corruption,jitter copy counts (audit)")
+    parser.add_argument("--prepare-only", action="store_true",
+                        help="Build the --cache-dir feature caches and exit")
     args = parser.parse_args(argv)
+    if args.fold is not None and (not args.k_fold or args.fold_out is None
+                                  or args.output_zip is not None):
+        parser.error("--fold needs --k-fold and --fold-out, and no --output-zip")
+    if (args.stress or args.external_zips) and args.fold is None:
+        parser.error("--stress and --external-zips need --fold")
+    if args.member_c is not None:
+        Member.C = args.member_c
+    if args.class0_copies:
+        import augment
+
+        augment.CORRUPT_COPIES[0], augment.JITTER_COPIES[0] = (
+            int(v) for v in args.class0_copies.split(","))
     member_ids = args.members.split(",") if args.members else None
     refit = (args.calibration or ("holdout" if args.no_augment else "refit")) == "refit"
     args.digit = args.digit or ("none" if args.no_augment else "arbiter")
@@ -413,7 +495,8 @@ def main(argv=None):
                     return {**built.blocks, "_labels": built.labels, "_groups": built.groups}
 
                 copies = dict(cached_arrays(
-                    args.cache_dir, name, digest(data_key, source_bytes("augment.py"), seed),
+                    args.cache_dir, name, digest(data_key, source_bytes("augment.py"), seed,
+                                                 augment_counts()),
                     build_copies))
                 copy_labels, copy_groups = (np.asarray(copies.pop(k))
                                             for k in ("_labels", "_groups"))
@@ -448,12 +531,22 @@ def main(argv=None):
             names = [] if args.digit_sources == "none" else args.digit_sources.split(",")
             digit = DigitConfig(args.digit, templates, digit_augmented,
                                 load_external(names, args.cache_dir))
+        if args.prepare_only:
+            print("Feature caches are ready (--prepare-only)", flush=True)
+            return 0
+        stress_images = images if args.stress else None
+        external = None
+        if args.external_zips:
+            from tools.stress import load_gtsrb_test
+
+            external = load_gtsrb_test(*args.external_zips)
         images = None  # free the decoded images; only feature blocks are needed now
         balanced = not args.no_augment
         if args.k_fold:
             run_k_fold_cv(blocks, labels, groups, args.k_fold, args.seed, augmented, balanced,
                           member_ids, views, args.save_oof, [p.name for p in paths], refit,
-                          args.save_scores, digit)
+                          args.save_scores, digit, args.fold, args.fold_out, stress_images,
+                          external)
             if args.output_zip is None:
                 print("K-fold only: skipping the final fit (pass --output-zip to save a model)",
                       flush=True)
