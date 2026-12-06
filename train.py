@@ -35,6 +35,7 @@ from inference import (
     Member,
     SoftVote,
     Specialist,
+    compact_model,
     group_holdout,
     image_blocks,
     load_model,
@@ -377,6 +378,7 @@ def run_k_fold_cv(blocks, labels, groups, k, seed=42, augmented=None,
 
 
 def package_model(model, output_zip):
+    compact_model(model)
     payload = {"format_version": 1,
                "sklearn_version": sklearn.__version__, "model": model}
     stream = io.BytesIO()

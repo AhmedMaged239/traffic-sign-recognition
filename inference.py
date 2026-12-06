@@ -89,7 +89,9 @@ def svm_decision_function(pipeline, X, chunk=256):
     if (not isinstance(svc, SVC) or svc.kernel != "rbf" or len(svc.classes_) < 3
             or svc.decision_function_shape != "ovr"):
         return pipeline.decision_function(X)
-    sv, coef, intercept, gamma = svc.support_vectors_, svc.dual_coef_, svc.intercept_, svc._gamma
+    # Support vectors may be stored as float32 (see compact_model); compute in float64.
+    sv = svc.support_vectors_.astype(np.float64, copy=False)
+    coef, intercept, gamma = svc.dual_coef_, svc.intercept_, svc._gamma
     sv_norms = (sv * sv).sum(axis=1)
     starts = np.concatenate([[0], np.cumsum(svc.n_support_)])
     n_classes = len(svc.classes_)
@@ -247,6 +249,26 @@ class DigitSplit(SoftVote):
         return super().predict_proba_images(images)
 
 
+def fitted_svcs(model):
+    """Every RBF SVC of a T1 model (members, and the digit SVM if present)."""
+    ensemble = model.model if isinstance(model, DigitSplit) else model
+    pipelines = [m.estimator for m in (*ensemble.base.members, ensemble.specialist)]
+    if isinstance(model, DigitSplit):
+        pipelines.append(model.evidence.estimator)
+    return [p[-1] for p in pipelines]
+
+
+def compact_model(model):
+    """Store support vectors as float32 (about 40% smaller model.zip). Prediction goes through
+    svm_decision_function, which converts them back to float64, so libsvm's own
+    decision_function (which needs float64) must not be used on a compacted model."""
+    for svc in fitted_svcs(model):
+        if svc.kernel != "rbf" or svc.decision_function_shape != "ovr" or len(svc.classes_) < 3:
+            raise ValueError("compact_model needs multiclass RBF SVCs (svm_decision_function)")
+        svc.support_vectors_ = np.ascontiguousarray(svc.support_vectors_, dtype=np.float32)
+    return model
+
+
 def load_model(model_path=MODEL_PATH):
     """Load trusted joblib only. The embedded hash detects damage, not attackers."""
     with zipfile.ZipFile(model_path) as archive:
@@ -270,6 +292,8 @@ def load_model(model_path=MODEL_PATH):
             or [m.model_id for m in ensemble.base.members] != list(SPECS)[:4]
             or ensemble.specialist.model_id != "SP"):
         raise ValueError("Unexpected T1 ensemble")
+    if any(svc.support_vectors_.dtype not in (np.float32, np.float64) for svc in fitted_svcs(model)):
+        raise ValueError("Unexpected support vector dtype")
     return model
 
 
