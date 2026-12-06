@@ -1,0 +1,63 @@
+# Remote model.zip build (the laptop only runs git).
+# Trigger: push a branch named build/<anything>; .github/build.json gives the extra train.py
+# args, e.g. {"name": "broad", "args": "--broad-copies"}. The job times the full fit, checks
+# the zip with test/check_predictions.py and the official GTSRB test (sanity only), and uploads
+# model.zip as an artifact (download with: gh run download <run-id> -n model-<name>).
+name: build-model
+
+on:
+  push:
+    branches: ["build/**"]
+
+concurrency:
+  group: ${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.13", cache: pip, cache-dependency-path: req.txt}
+      - run: pip install -r req.txt
+      - name: Data
+        env: {GH_TOKEN: "${{ github.token }}"}
+        run: gh release download data-v1 -p data.zip && unzip -q data.zip && rm data.zip
+      - id: config
+        run: |
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import json
+          c = json.load(open(".github/build.json"))
+          print("name=" + c["name"])
+          print("args=" + c.get("args", ""))
+          PY
+      # Same key as experiment.yml's prepare job, so a cache built by an experiment is reused.
+      - id: key
+        run: echo "key=feat-${{ hashFiles('features.py', 'augment.py', 'inference.py', 'digit_model/*.py') }}-$(echo '${{ steps.config.outputs.args }}' | sha1sum | cut -c1-8)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@v4
+        with: {path: .cache, key: "${{ steps.key.outputs.key }}"}
+      - name: Full fit
+        run: |
+          mv model.zip committed-model.zip
+          /usr/bin/time -v python train.py --output-zip model.zip --cache-dir .cache \
+            ${{ steps.config.outputs.args }} 2>&1 | tee fit-log.txt
+          echo "### Full fit (${{ steps.config.outputs.name }})" >> "$GITHUB_STEP_SUMMARY"
+          grep -E "Elapsed \(wall|Maximum resident|Fitted" fit-log.txt | sed 's/^/    /' >> "$GITHUB_STEP_SUMMARY"
+          ls -l model.zip | awk '{printf "    model.zip: %.1f MB\n", $5/1e6}' | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Check with predict.py and the official GTSRB test
+        run: |
+          python predict.py --input-dir test/sample_images --output-csv predictions.csv
+          python test/check_predictions.py test/sample_images predictions.csv test/expected.csv
+          python test.py --external-images-zip GTSRB_Final_Test_Images.zip \
+            --external-labels-zip GTSRB_Final_Test_GT.zip | tee gtsrb.txt
+          grep -m1 "accuracy" gtsrb.txt | sed 's/^/    GTSRB test (sanity only): /' >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: model-${{ steps.config.outputs.name }}
+          path: |
+            model.zip
+            fit-log.txt
+          retention-days: 3
+          compression-level: 0
