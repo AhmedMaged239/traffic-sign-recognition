@@ -49,7 +49,7 @@ def augment_counts():
     import augment
 
     return repr((augment.CORRUPT_COPIES, augment.JITTER_COPIES, augment.SHRINK_COPIES,
-                 augment.JITTER["fn"].__name__))
+                 augment.JITTER["fn"].__name__, augment.JITTER["skip"]))
 
 
 def pixel_hash(image):
@@ -458,6 +458,9 @@ def main(argv=None):
     parser.add_argument("--skip-holdout", action="store_true",
                         help="Without --k-fold: skip the holdout-validation fit and only do "
                              "the final fit (about 14 of 40 minutes on a CI runner)")
+    parser.add_argument("--broad-skip", default="", metavar="CLASSES",
+                        help="With --broad-copies: comma-separated classes that keep the "
+                             "original jitter copies (e.g. 0)")
     parser.add_argument("--prepare-only", action="store_true",
                         help="Build the --cache-dir feature caches and exit")
     args = parser.parse_args(argv)
@@ -472,6 +475,7 @@ def main(argv=None):
         import augment
 
         augment.JITTER["fn"] = augment.broad
+        augment.JITTER["skip"] = tuple(int(c) for c in args.broad_skip.split(",") if c)
     if args.class0_copies:
         import augment
 

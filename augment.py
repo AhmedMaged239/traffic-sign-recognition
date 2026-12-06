@@ -162,7 +162,7 @@ def broad(im, rng):
 
 
 # Set by train.py --broad-copies: the jitter copies use `broad` instead of `jitter`.
-JITTER = {"fn": jitter}
+JITTER = {"fn": jitter, "skip": ()}  # "skip": classes that keep `jitter`
 
 
 def shrink(im, rng):
@@ -220,7 +220,8 @@ def build_augmented(images, labels, groups, needed, seed=0, chunk=512, shrunk=Fa
                 batch.append(corrupt(image, rng))
                 batch_src.append(i)
             for _ in range(JITTER_COPIES[int(label)]):
-                batch.append(JITTER["fn"](image, rng))
+                fn = jitter if int(label) in JITTER["skip"] else JITTER["fn"]
+                batch.append(fn(image, rng))
                 batch_src.append(i)
         if len(batch) >= chunk:
             flush()
