@@ -126,6 +126,45 @@ def jitter(im, rng):
     return out
 
 
+def broad(im, rng):
+    """A wider jitter (used instead of `jitter` with --broad-copies): larger rotation, zoom and
+    bounding-box shift, a photometric change, then sometimes a capture artefact (JPEG, noise,
+    blur or low resolution) and sometimes one of the Training Set's corruptions. Its ranges
+    deliberately leave out motion blur and rotations beyond 15 degrees, which the stress suite
+    keeps as held-out shifts."""
+    h, w = im.shape[:2]
+    M = cv2.getRotationMatrix2D((w / 2, h / 2), rng.uniform(-15, 15), rng.uniform(0.85, 1.15))
+    M[:, 2] += rng.uniform(-0.08, 0.08, 2) * np.array([w, h])
+    out = cv2.warpAffine(im, M, (w, h), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+    if rng.random() < 0.6:
+        f = out.astype(np.float32) / 255
+        f = f ** np.exp(rng.uniform(-0.5, 0.5))
+        f = (f - f.mean()) * np.exp(rng.uniform(-0.3, 0.3)) + f.mean()
+        f = f * (1 + rng.uniform(-0.12, 0.12, 3))
+        out = np.clip(f * 255, 0, 255).astype(np.uint8)
+    kind = rng.choice(5, p=(0.3, 0.2, 0.15, 0.15, 0.2))
+    s = min(h, w) / 48.0
+    if kind == 1:
+        ok, data = cv2.imencode(".jpg", out, [cv2.IMWRITE_JPEG_QUALITY, int(rng.integers(30, 91))])
+        out = cv2.imdecode(data, cv2.IMREAD_COLOR) if ok else out
+    elif kind == 2:
+        out = np.clip(out + rng.normal(0, rng.uniform(3, 12), out.shape), 0, 255).astype(np.uint8)
+    elif kind == 3:
+        out = cv2.GaussianBlur(out, (0, 0), rng.uniform(0.5, 1.5) * s)
+    elif kind == 4:
+        factor = rng.uniform(18, 32) / min(h, w)
+        if factor < 1:
+            out = cv2.resize(out, (max(1, round(w * factor)), max(1, round(h * factor))),
+                             interpolation=cv2.INTER_AREA)
+    if rng.random() < 0.3:
+        out = corrupt(out, rng)
+    return out
+
+
+# Set by train.py --broad-copies: the jitter copies use `broad` instead of `jitter`.
+JITTER = {"fn": jitter}
+
+
 def shrink(im, rng):
     """Downscale to the size of a distant sign (25-34 px on the short side)."""
     h, w = im.shape[:2]
@@ -181,7 +220,7 @@ def build_augmented(images, labels, groups, needed, seed=0, chunk=512, shrunk=Fa
                 batch.append(corrupt(image, rng))
                 batch_src.append(i)
             for _ in range(JITTER_COPIES[int(label)]):
-                batch.append(jitter(image, rng))
+                batch.append(JITTER["fn"](image, rng))
                 batch_src.append(i)
         if len(batch) >= chunk:
             flush()

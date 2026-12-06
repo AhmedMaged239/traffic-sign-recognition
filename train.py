@@ -48,7 +48,8 @@ def augment_counts():
     """Copy counts per class, part of every augmentation cache key (they can be overridden)."""
     import augment
 
-    return repr((augment.CORRUPT_COPIES, augment.JITTER_COPIES, augment.SHRINK_COPIES))
+    return repr((augment.CORRUPT_COPIES, augment.JITTER_COPIES, augment.SHRINK_COPIES,
+                 augment.JITTER["fn"].__name__))
 
 
 def pixel_hash(image):
@@ -451,6 +452,9 @@ def main(argv=None):
                         help="Override the SVM C of every member (audit)")
     parser.add_argument("--class0-copies", default=None, metavar="CORRUPT,JITTER",
                         help="Override class 0's corruption,jitter copy counts (audit)")
+    parser.add_argument("--broad-copies", action="store_true",
+                        help="Jitter copies use augment.broad (wider geometry, photometric "
+                             "and capture artefacts) instead of augment.jitter")
     parser.add_argument("--prepare-only", action="store_true",
                         help="Build the --cache-dir feature caches and exit")
     args = parser.parse_args(argv)
@@ -461,6 +465,10 @@ def main(argv=None):
         parser.error("--stress and --external-zips need --fold")
     if args.member_c is not None:
         Member.C = args.member_c
+    if args.broad_copies:
+        import augment
+
+        augment.JITTER["fn"] = augment.broad
     if args.class0_copies:
         import augment
 
