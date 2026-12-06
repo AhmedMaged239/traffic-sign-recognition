@@ -455,6 +455,9 @@ def main(argv=None):
     parser.add_argument("--broad-copies", action="store_true",
                         help="Jitter copies use augment.broad (wider geometry, photometric "
                              "and capture artefacts) instead of augment.jitter")
+    parser.add_argument("--skip-holdout", action="store_true",
+                        help="Without --k-fold: skip the holdout-validation fit and only do "
+                             "the final fit (about 14 of 40 minutes on a CI runner)")
     parser.add_argument("--prepare-only", action="store_true",
                         help="Build the --cache-dir feature caches and exit")
     args = parser.parse_args(argv)
@@ -559,7 +562,7 @@ def main(argv=None):
                 print("K-fold only: skipping the final fit (pass --output-zip to save a model)",
                       flush=True)
                 return 0
-        else:
+        elif not args.skip_holdout:
             train, valid = group_holdout(labels, groups, args.val_split)
             holdout_augmented = select(augmented, set(groups[train]))
             check_track_disjoint(holdout_augmented, groups[valid], "holdout validation")

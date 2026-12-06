@@ -41,7 +41,7 @@ jobs:
       - name: Full fit
         run: |
           mv model.zip committed-model.zip
-          /usr/bin/time -v python train.py --output-zip model.zip --cache-dir .cache \
+          /usr/bin/time -v python train.py --output-zip model.zip --cache-dir .cache --skip-holdout \
             ${{ steps.config.outputs.args }} 2>&1 | tee fit-log.txt
           echo "### Full fit (${{ steps.config.outputs.name }})" >> "$GITHUB_STEP_SUMMARY"
           grep -E "Elapsed \(wall|Maximum resident|Fitted" fit-log.txt | sed 's/^/    /' >> "$GITHUB_STEP_SUMMARY"
