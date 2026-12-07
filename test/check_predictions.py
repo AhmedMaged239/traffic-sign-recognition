@@ -31,7 +31,9 @@ def main(images_dir, predictions_csv, expected_csv=None):
     if missing:
         errors.append(f"{len(missing)} images have no prediction, e.g. {missing[:3]}")
     if extra:
-        errors.append(f"{len(extra)} rows name files not in the folder, e.g. {extra[:3]}")
+        errors.append(
+            f"{len(extra)} rows name files not in the folder, e.g. {extra[:3]}"
+        )
     if len(body) != len(predicted):
         errors.append("duplicate file_name rows")
 
@@ -50,7 +52,9 @@ def main(images_dir, predictions_csv, expected_csv=None):
         print(f"Accuracy on samples: {correct}/{len(scored)}")
         for name in scored:
             if predicted[name] != expected[name]:
-                print(f"  wrong: {name} predicted {predicted[name]}, expected {expected[name]}")
+                print(
+                    f"  wrong: {name} predicted {predicted[name]}, expected {expected[name]}"
+                )
     return 0
 
 

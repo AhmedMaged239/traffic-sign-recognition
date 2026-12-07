@@ -30,11 +30,14 @@ VALID_CLASSES = np.arange(5)
 # (1 = 2220 of 6960 images), so one bad file costs one row instead of the whole CSV.
 FALLBACK_CLASS = 1
 logger = logging.getLogger(__name__)
-SPECS = {"M0": ("C", "A", "B"), "M1": ("C", "A", "B", "L"),
-         "M4": ("C", "A", "B", "U"), "M2": ("H", "A", "B"),
-         "SP": ("A", "B", "L")}
-NEEDED_BLOCKS = tuple(dict.fromkeys(
-    n for names in SPECS.values() for n in names))
+SPECS = {
+    "M0": ("C", "A", "B"),
+    "M1": ("C", "A", "B", "L"),
+    "M4": ("C", "A", "B", "U"),
+    "M2": ("H", "A", "B"),
+    "SP": ("A", "B", "L"),
+}
+NEEDED_BLOCKS = tuple(dict.fromkeys(n for names in SPECS.values() for n in names))
 
 
 def group_holdout(y, groups, fraction=0.2, seed=42):
@@ -50,8 +53,7 @@ def group_holdout(y, groups, fraction=0.2, seed=42):
     for label in np.unique(y):
         tracks = np.unique(groups[y == label])
         if len(tracks) < 2:
-            raise ValueError(
-                f"Class {label} needs at least two independent tracks")
+            raise ValueError(f"Class {label} needs at least two independent tracks")
         count = min(len(tracks) - 1, math.ceil(len(tracks) * fraction))
         held.extend(rng.permutation(tracks)[:count])
     mask = np.isin(groups, held)
@@ -67,8 +69,10 @@ class MemorySafeScaler(StandardScaler):
     def fit(self, X, y=None, sample_weight=None):
         self._reset()
         for start in range(0, len(X), 512):
-            weights = None if sample_weight is None else sample_weight[start:start + 512]
-            self.partial_fit(X[start:start + 512], sample_weight=weights)
+            weights = (
+                None if sample_weight is None else sample_weight[start : start + 512]
+            )
+            self.partial_fit(X[start : start + 512], sample_weight=weights)
         return self
 
 
@@ -86,23 +90,37 @@ def svm_decision_function(pipeline, X, chunk=256):
     kernel loop: same values to ~1e-7, about 7x faster single-threaded. Prediction only;
     training keeps libsvm's scores for the calibrators."""
     svc = pipeline[-1]
-    if (not isinstance(svc, SVC) or svc.kernel != "rbf" or len(svc.classes_) < 3
-            or svc.decision_function_shape != "ovr"):
+    if (
+        not isinstance(svc, SVC)
+        or svc.kernel != "rbf"
+        or len(svc.classes_) < 3
+        or svc.decision_function_shape != "ovr"
+    ):
         return pipeline.decision_function(X)
-    sv, coef, intercept, gamma = svc.support_vectors_, svc.dual_coef_, svc.intercept_, svc._gamma
+    sv, coef, intercept, gamma = (
+        svc.support_vectors_,
+        svc.dual_coef_,
+        svc.intercept_,
+        svc._gamma,
+    )
     sv_norms = (sv * sv).sum(axis=1)
     starts = np.concatenate([[0], np.cumsum(svc.n_support_)])
     n_classes = len(svc.classes_)
     out = []
     for start in range(0, len(X), chunk):
-        Z = pipeline[:-1].transform(np.array(X[start:start + chunk], copy=True))
+        Z = pipeline[:-1].transform(np.array(X[start : start + chunk], copy=True))
         distances = (Z * Z).sum(axis=1)[:, None] - 2 * Z @ sv.T + sv_norms[None, :]
         K = np.exp(-gamma * np.maximum(distances, 0))
         pairs, p = [], 0
         for i in range(n_classes):  # libsvm's one-vs-one layout of dual_coef_
             for j in range(i + 1, n_classes):
-                si, sj = slice(starts[i], starts[i + 1]), slice(starts[j], starts[j + 1])
-                pairs.append(K[:, si] @ coef[j - 1, si] + K[:, sj] @ coef[i, sj] + intercept[p])
+                si, sj = (
+                    slice(starts[i], starts[i + 1]),
+                    slice(starts[j], starts[j + 1]),
+                )
+                pairs.append(
+                    K[:, si] @ coef[j - 1, si] + K[:, sj] @ coef[i, sj] + intercept[p]
+                )
                 p += 1
         pairs = np.stack(pairs, axis=1)
         out.append(_ovr_decision_function(pairs < 0, -pairs, n_classes))
@@ -125,22 +143,43 @@ class Member:
             keep = extra.labels < 3 if self.model_id == "SP" else None
             extra_labels = extra.labels if keep is None else extra.labels[keep]
             # Slice only this member's blocks (and SP's classes) before stacking.
-            training = np.concatenate([training, stack(extra.stacked(self.blocks, keep),
-                                                       self.blocks)])
+            training = np.concatenate(
+                [training, stack(extra.stacked(self.blocks, keep), self.blocks)]
+            )
             training_labels = np.concatenate([training_labels, extra_labels])
         components = min(self.COMPONENTS, len(training) - 1, training.shape[1])
         if components < 1:
             raise ValueError("Insufficient training samples for PCA")
-        estimator = Pipeline([
-            ("scale", MemorySafeScaler(copy=False)),
-            ("pca", PCA(components, svd_solver="randomized", random_state=0)),
-            ("clf", SVC(C=self.C, kernel="rbf", gamma="scale", probability=False,
-                        decision_function_shape="ovr", random_state=42, cache_size=128)),
-        ])
+        estimator = Pipeline(
+            [
+                ("scale", MemorySafeScaler(copy=False)),
+                ("pca", PCA(components, svd_solver="randomized", random_state=0)),
+                (
+                    "clf",
+                    SVC(
+                        C=self.C,
+                        kernel="rbf",
+                        gamma="scale",
+                        probability=False,
+                        decision_function_shape="ovr",
+                        random_state=42,
+                        cache_size=128,
+                    ),
+                ),
+            ]
+        )
         return estimator.fit(training, training_labels)
 
-    def fit_blocks(self, blocks, y, fit_indices, calibration_indices, extra=None,
-                   refit_extra=None, refit=False):
+    def fit_blocks(
+        self,
+        blocks,
+        y,
+        fit_indices,
+        calibration_indices,
+        extra=None,
+        refit_extra=None,
+        refit=False,
+    ):
         """Fit on `fit_indices` (+ optional augmented `extra`, an `augment.Augmented` view of
         copies of fitting rows), calibrate on `calibration_indices`. Augmented rows are never
         used for calibration. With `refit`, the SVM is then fitted again on the fitting and
@@ -153,8 +192,10 @@ class Member:
         self.estimator = self._fit_estimator(X, y, fit_indices, extra)
         scores = self.estimator.decision_function(X[calibration_indices])
         self.calibrator = LogisticRegression(
-            C=1.0, max_iter=2000,
-            class_weight="balanced" if self.balanced_calibration else None)
+            C=1.0,
+            max_iter=2000,
+            class_weight="balanced" if self.balanced_calibration else None,
+        )
         self.calibrator.fit(scores, y[calibration_indices])
         self.classes_ = self.calibrator.classes_
         expected = np.arange(3 if self.model_id == "SP" else 5)
@@ -172,7 +213,8 @@ class Member:
         X = stack(blocks, self.blocks)
         if hasattr(self, "calibrator"):
             probabilities = self.calibrator.predict_proba(
-                svm_decision_function(self.estimator, X))
+                svm_decision_function(self.estimator, X)
+            )
         else:
             probabilities = self.estimator.predict_proba(X)
         result = np.zeros((len(X), 5), dtype=np.float64)
@@ -187,14 +229,19 @@ class SoftVote:
         self.classes_ = VALID_CLASSES.copy()
 
     def predict_proba_blocks(self, blocks):
-        return np.average([m.predict_proba_blocks(blocks) for m in self.members],
-                          axis=0, weights=self.weights)
+        return np.average(
+            [m.predict_proba_blocks(blocks) for m in self.members],
+            axis=0,
+            weights=self.weights,
+        )
 
     def predict_blocks(self, blocks):
         return self.predict_proba_blocks(blocks).argmax(axis=1)
 
     def predict_proba_images(self, images):
-        return self.predict_proba_blocks(image_blocks(images, sorted(self.needed_blocks)))
+        return self.predict_proba_blocks(
+            image_blocks(images, sorted(self.needed_blocks))
+        )
 
     def predict_images(self, images):
         return self.predict_proba_images(images).argmax(axis=1)
@@ -208,7 +255,8 @@ def specialist_blend(base, specialist, weight, classes=3):
     mass = probabilities[selected, :classes].sum(axis=1, keepdims=True)
     probabilities[selected, :classes] = mass * (
         (1 - weight) * probabilities[selected, :classes] / np.maximum(mass, 1e-15)
-        + weight * np.asarray(specialist)[selected, :classes])
+        + weight * np.asarray(specialist)[selected, :classes]
+    )
     return probabilities
 
 
@@ -218,8 +266,11 @@ class Specialist(SoftVote):
         super().__init__([base, specialist])
 
     def predict_proba_blocks(self, blocks):
-        return specialist_blend(self.base.predict_proba_blocks(blocks),
-                                self.specialist.predict_proba_blocks(blocks), self.weight)
+        return specialist_blend(
+            self.base.predict_proba_blocks(blocks),
+            self.specialist.predict_proba_blocks(blocks),
+            self.weight,
+        )
 
 
 class DigitSplit(SoftVote):
@@ -254,21 +305,33 @@ def load_model(model_path=MODEL_PATH):
             raise ValueError("Expected model.joblib and model.sha256")
         data = archive.read("model.joblib")
         digest = archive.read("model.sha256").decode("ascii").strip()
-    if not re.fullmatch(r"[0-9a-f]{64}", digest) or hashlib.sha256(data).hexdigest() != digest:
+    if (
+        not re.fullmatch(r"[0-9a-f]{64}", digest)
+        or hashlib.sha256(data).hexdigest() != digest
+    ):
         raise ValueError("Model payload checksum mismatch")
     payload = joblib.load(io.BytesIO(data))
-    if payload.get("format_version") != 1 or payload.get("sklearn_version") != sklearn.__version__:
+    if (
+        payload.get("format_version") != 1
+        or payload.get("sklearn_version") != sklearn.__version__
+    ):
         raise ValueError(
-            "Unsupported artifact or scikit-learn version; retrain locally")
+            "Unsupported artifact or scikit-learn version; retrain locally"
+        )
     model = payload["model"]
     ensemble = model.model if isinstance(model, DigitSplit) else model
     if isinstance(model, DigitSplit) and (
-            model.evidence.mode not in ("split", "arbiter") or model.weight != 0.3
-            or not hasattr(model.evidence, "share_model")):
+        model.evidence.mode not in ("split", "arbiter")
+        or model.weight != 0.3
+        or not hasattr(model.evidence, "share_model")
+    ):
         raise ValueError("Unexpected digit evidence")
-    if (not isinstance(ensemble, Specialist) or ensemble.weight != 0.3
-            or [m.model_id for m in ensemble.base.members] != list(SPECS)[:4]
-            or ensemble.specialist.model_id != "SP"):
+    if (
+        not isinstance(ensemble, Specialist)
+        or ensemble.weight != 0.3
+        or [m.model_id for m in ensemble.base.members] != list(SPECS)[:4]
+        or ensemble.specialist.model_id != "SP"
+    ):
         raise ValueError("Unexpected T1 ensemble")
     return model
 
@@ -280,14 +343,20 @@ def list_input_images(input_dir):
     input_dir = Path(input_dir)
     if not input_dir.is_dir():
         raise NotADirectoryError(input_dir)
-    return sorted(p for p in input_dir.iterdir()
-                  if p.is_file() and p.suffix.lower() in IMAGE_EXTENSIONS)
+    return sorted(
+        p
+        for p in input_dir.iterdir()
+        if p.is_file() and p.suffix.lower() in IMAGE_EXTENSIONS
+    )
 
 
 def validate_predictions(predictions, count):
     values = np.asarray(predictions)
-    if (values.shape != (count,) or not np.issubdtype(values.dtype, np.integer)
-            or not np.isin(values, VALID_CLASSES).all()):
+    if (
+        values.shape != (count,)
+        or not np.issubdtype(values.dtype, np.integer)
+        or not np.isin(values, VALID_CLASSES).all()
+    ):
         raise ValueError("Expected integer class labels 0 through 4")
     return values.astype(np.int64, copy=False)
 
@@ -298,20 +367,26 @@ def predict_files(model, files, batch_size=64):
     labels = np.empty(len(files), dtype=np.int64)
     with threadpool_limits(limits=1):
         for start in range(0, len(files), batch_size):
-            batch = files[start:start + batch_size]
+            batch = files[start : start + batch_size]
             images, readable = [], []
             for index, path in enumerate(batch):
                 try:
                     images.append(read_image(path))
                     readable.append(index)
-                except Exception as error:  # any decode failure (cv2.error, OSError, ...)
-                    logger.warning("%s: %s; predicting class %d",
-                                   Path(path).name, error, FALLBACK_CLASS)
+                # Any decode failure (cv2.error, OSError, ValueError, ...) costs one row.
+                except Exception as error:  # noqa: BLE001
+                    logger.warning(
+                        "%s: %s; predicting class %d",
+                        Path(path).name,
+                        error,
+                        FALLBACK_CLASS,
+                    )
             batch_labels = np.full(len(batch), FALLBACK_CLASS, dtype=np.int64)
             if images:
                 batch_labels[readable] = validate_predictions(
-                    model.predict_images(images), len(images))
-            labels[start:start + len(batch)] = batch_labels
+                    model.predict_images(images), len(images)
+                )
+            labels[start : start + len(batch)] = batch_labels
     return labels
 
 
@@ -322,13 +397,13 @@ def write_predictions(output_csv, files, labels):
     with output_csv.open("w", newline="", encoding="utf-8") as stream:
         writer = csv.writer(stream)
         writer.writerow(["file_name", "class"])
-        writer.writerows((path.name, int(label))
-                         for path, label in zip(files, labels))
+        writer.writerows((path.name, int(label)) for path, label in zip(files, labels))
 
 
 def run_prediction(input_dir, output_csv):
     files = list_input_images(input_dir)
-    labels = predict_files(
-        load_model(), files) if files else np.empty(0, dtype=np.int64)
+    labels = (
+        predict_files(load_model(), files) if files else np.empty(0, dtype=np.int64)
+    )
     write_predictions(output_csv, files, labels)
     return len(files)

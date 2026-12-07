@@ -1,21 +1,27 @@
 """Gradio interface for traffic sign prediction using the T1 ensemble."""
 
 from __future__ import annotations
-from inference import load_model
-from features import to_bgr
-from PIL import Image
-import numpy as np
-import gradio as gr
-import cv2
 
 import os
 import sys
 from pathlib import Path
 
+import cv2
+import gradio as gr
+import numpy as np
+from PIL import Image
+
+from features import to_bgr
+from inference import load_model
+
 # Prevent __pycache__ clutter and limit thread usage (matches predict.py).
 sys.dont_write_bytecode = True
-for _var in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS",
-             "MKL_NUM_THREADS", "NUMEXPR_NUM_THREADS"):
+for _var in (
+    "OMP_NUM_THREADS",
+    "OPENBLAS_NUM_THREADS",
+    "MKL_NUM_THREADS",
+    "NUMEXPR_NUM_THREADS",
+):
     os.environ[_var] = "1"
 
 
@@ -34,7 +40,9 @@ MODEL = load_model()
 print("Model loaded.", flush=True)
 
 
-def load_image_to_bgr(image_input: np.ndarray | str | Path | Image.Image | None) -> np.ndarray | None:
+def load_image_to_bgr(
+    image_input: np.ndarray | str | Path | Image.Image | None,
+) -> np.ndarray | None:
     """Load an image from a filepath, PIL Image, or NumPy array and convert to contiguous uint8 BGR.
 
     Supports .ppm, .png, .jpg, .jpeg, .bmp, .webp, and other formats.
@@ -63,7 +71,9 @@ def load_image_to_bgr(image_input: np.ndarray | str | Path | Image.Image | None)
     return None
 
 
-def predict_with_preview(image_input: np.ndarray | str | Path | None) -> tuple[np.ndarray | None, dict[str, float]]:
+def predict_with_preview(
+    image_input: np.ndarray | str | Path | None,
+) -> tuple[np.ndarray | None, dict[str, float]]:
     """Predict traffic sign class and return (RGB preview, confidence dictionary)."""
     if image_input is None:
         return None, {}
@@ -103,22 +113,24 @@ with gr.Blocks(title="🚦 Traffic Sign Classifier") as demo:
         "The model will predict the sign tag with class probabilities."
     )
     with gr.Row():
-        with gr.Column():
-            with gr.Tabs():
-                with gr.Tab("🖼️ Image Drop / Upload"):
-                    img_input = gr.Image(
-                        type="filepath", label="Upload or Drag Image (.ppm, .png, .jpg, etc.)")
-                    btn_img = gr.Button("Predict Image", variant="primary")
+        with gr.Column(), gr.Tabs(), gr.Tab("🖼️ Image Drop / Upload"):
+            img_input = gr.Image(
+                type="filepath",
+                label="Upload or Drag Image (.ppm, .png, .jpg, etc.)",
+            )
+            btn_img = gr.Button("Predict Image", variant="primary")
 
         with gr.Column():
             preview_img = gr.Image(label="Image Preview", interactive=False)
             output_label = gr.Label(num_top_classes=5, label="Prediction")
 
     # Wire events for both automatic change and explicit button click
-    img_input.change(fn=predict_with_preview, inputs=img_input,
-                     outputs=[preview_img, output_label])
-    btn_img.click(fn=predict_with_preview, inputs=img_input,
-                  outputs=[preview_img, output_label])
+    img_input.change(
+        fn=predict_with_preview, inputs=img_input, outputs=[preview_img, output_label]
+    )
+    btn_img.click(
+        fn=predict_with_preview, inputs=img_input, outputs=[preview_img, output_label]
+    )
 
 
 if __name__ == "__main__":

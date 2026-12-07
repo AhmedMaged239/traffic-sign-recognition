@@ -52,8 +52,12 @@ class DigitEvidence:
 
     def inputs(self, blocks):
         """[digit SVM scores for 2 / 3 / other, NCC with 2, NCC with 3, NCC difference]."""
-        return np.hstack([svm_decision_function(self.estimator, blocks["D"]),
-                          np.asarray(blocks["N"], dtype=np.float64)])
+        return np.hstack(
+            [
+                svm_decision_function(self.estimator, blocks["D"]),
+                np.asarray(blocks["N"], dtype=np.float64),
+            ]
+        )
 
     def features(self, blocks, probabilities):
         inputs = self.inputs(blocks)
@@ -65,12 +69,22 @@ class DigitEvidence:
         """Fit P(20 | 20 or 30) on calibration rows that are truly 20 or 30. `probabilities`
         are the main ensemble's (used only in arbiter mode)."""
         if not np.isin(labels, (0, 1)).all() or len(np.unique(labels)) != 2:
-            raise ValueError("The share model needs calibration rows of both 20 and 30 only")
-        self.share_model = make_pipeline(StandardScaler(), LogisticRegression(
-            C=0.1, max_iter=2000, class_weight="balanced" if self.mode == "split" else None))
+            raise ValueError(
+                "The share model needs calibration rows of both 20 and 30 only"
+            )
+        self.share_model = make_pipeline(
+            StandardScaler(),
+            LogisticRegression(
+                C=0.1,
+                max_iter=2000,
+                class_weight="balanced" if self.mode == "split" else None,
+            ),
+        )
         self.share_model.fit(self.features(blocks, probabilities), labels)
         return self
 
     def share(self, blocks, probabilities):
         """P(20 | 20 or 30) for every row."""
-        return self.share_model.predict_proba(self.features(blocks, probabilities))[:, 0]
+        return self.share_model.predict_proba(self.features(blocks, probabilities))[
+            :, 0
+        ]

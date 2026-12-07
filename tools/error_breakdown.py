@@ -16,7 +16,7 @@ import numpy as np
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
-from tools.oof_report import ensemble  # noqa: E402
+from tools.oof_report import ensemble
 
 GTSRB_CLASS = {0: 0, 1: 1, 2: 10, 3: 11, 4: 35}
 ORIGINALS = ROOT / "external" / "GTSRB" / "Final_Training" / "Images"
@@ -27,7 +27,9 @@ def describe(label, name):
     """(min side, corruption kind, share of the digit box that was changed)."""
     image = cv2.imread(str(ROOT / "Training Set" / str(label) / name)).astype(np.int16)
     _, track, frame = Path(name).stem.split("_")
-    original = cv2.imread(str(ORIGINALS / f"{GTSRB_CLASS[label]:05d}" / f"{track}_{frame}.ppm"))
+    original = cv2.imread(
+        str(ORIGINALS / f"{GTSRB_CLASS[label]:05d}" / f"{track}_{frame}.ppm")
+    )
     side = min(image.shape[:2])
     if original is None or original.shape != image.shape:
         return side, "unknown", 0.0
@@ -35,7 +37,7 @@ def describe(label, name):
     if not changed.any():
         return side, "clean", 0.0
     h, w = changed.shape
-    x0, y0, x1, y1 = (int(round(v * s / 48)) for v, s in zip(DIGIT_BOX, (w, h, w, h)))
+    x0, y0, x1, y1 = (round(v * s / 48) for v, s in zip(DIGIT_BOX, (w, h, w, h)))
     in_digit = float(changed[y0:y1, x0:x1].mean())
     if changed.mean() < 0.9:
         pixels = image[changed]
@@ -46,8 +48,15 @@ def describe(label, name):
         return side, "local mixed", in_digit
     delta = float((image - original)[changed].mean())
     blocky = float((image[:, 1:] == image[:, :-1]).all(axis=2).mean())
-    kind = ("global pixelated" if blocky > 0.4 else "global brighter (haze)" if delta > 15
-            else "global darker" if delta < -15 else "global other (warp/blur)")
+    kind = (
+        "global pixelated"
+        if blocky > 0.4
+        else "global brighter (haze)"
+        if delta > 15
+        else "global darker"
+        if delta < -15
+        else "global other (warp/blur)"
+    )
     return side, kind, in_digit
 
 
@@ -70,7 +79,9 @@ def main(argv):
     for low, high in ((0, 30), (30, 36), (36, 48), (48, 70), (70, 999)):
         mask = (sides >= low) & (sides < high)
         errors = int(mask[wrong].sum())
-        print(f"  {low:>3}-{high:<3} px  {errors:>3} / {int(mask.sum()):>4}  {errors / mask.sum():.2%}")
+        print(
+            f"  {low:>3}-{high:<3} px  {errors:>3} / {int(mask.sum()):>4}  {errors / mask.sum():.2%}"
+        )
     for a, b, title in ((0, 1, "20 <-> 30"), (1, 2, "30 <-> no passing")):
         pair = [i for i in wrong if {int(labels[i]), int(predictions[i])} == {a, b}]
         print(f"\n{title}: {len(pair)} errors")
@@ -78,8 +89,10 @@ def main(argv):
         print("  by kind: ", dict(Counter(kinds[i] for i in pair).most_common()))
         print("  by size: ", sorted(int(sides[i]) for i in pair))
         if (a, b) == (0, 1):
-            print("  share of digit box changed by the corruption:",
-                  np.round(sorted(covered[pair]), 2).tolist())
+            print(
+                "  share of digit box changed by the corruption:",
+                np.round(sorted(covered[pair]), 2).tolist(),
+            )
     zero = np.flatnonzero(labels == 0)
     print("\nClass 0 errors per track (errors / frames):")
     for track in sorted(set(groups[zero])):

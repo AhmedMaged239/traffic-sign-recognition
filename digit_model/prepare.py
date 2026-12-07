@@ -35,9 +35,13 @@ def svhn(raw, per_digit=2500, seed=0):
     for digit in range(10):
         chosen = rng.permutation(np.flatnonzero(digits == digit))[:per_digit]
         for index in chosen:
-            grey = cv2.cvtColor(np.ascontiguousarray(images[..., index]), cv2.COLOR_RGB2GRAY)
+            grey = cv2.cvtColor(
+                np.ascontiguousarray(images[..., index]), cv2.COLOR_RGB2GRAY
+            )
             # The labelled digit is centred; side columns hold neighbouring digits.
-            patches.append(cv2.resize(grey[:, 6:26], PATCH, interpolation=cv2.INTER_CUBIC))
+            patches.append(
+                cv2.resize(grey[:, 6:26], PATCH, interpolation=cv2.INTER_CUBIC)
+            )
             labels.append(digit)
     return {"patches": np.asarray(patches, np.uint8), "digits": np.asarray(labels)}
 
@@ -48,7 +52,9 @@ def glyph_patch(mask):
     ys, xs = np.nonzero(mask)
     if len(xs) < 20:
         return None
-    glyph = mask[ys.min():ys.max() + 1, xs.min():xs.max() + 1].astype(np.uint8) * 255
+    glyph = (
+        mask[ys.min() : ys.max() + 1, xs.min() : xs.max() + 1].astype(np.uint8) * 255
+    )
     glyph = cv2.resize(glyph, (20, 32), interpolation=cv2.INTER_AREA)
     patch = np.full((PATCH[1], PATCH[0]), 255, np.uint8)
     patch[4:36, 2:22] = 255 - glyph
@@ -62,8 +68,10 @@ def chars74k_fonts(raw):
             match = re.search(r"Sample0(0[1-9]|10)/img\d+-\d+\.png$", member.name)
             if not match or not member.isfile():
                 continue
-            image = cv2.imdecode(np.frombuffer(archive.extractfile(member).read(), np.uint8),
-                                 cv2.IMREAD_GRAYSCALE)
+            image = cv2.imdecode(
+                np.frombuffer(archive.extractfile(member).read(), np.uint8),
+                cv2.IMREAD_GRAYSCALE,
+            )
             patch = None if image is None else glyph_patch(image < 128)
             if patch is not None:
                 patches.append(patch)
@@ -78,7 +86,7 @@ def digit_mask(font, digit, height):
     ImageDraw.Draw(canvas).text((height, height // 2), str(digit), fill=255, font=font)
     mask = np.asarray(canvas) > 96
     ys, xs = np.nonzero(mask)
-    return mask[ys.min():ys.max() + 1, xs.min():xs.max() + 1].astype(np.uint8) * 255
+    return mask[ys.min() : ys.max() + 1, xs.min() : xs.max() + 1].astype(np.uint8) * 255
 
 
 def render_sign(font, limit, rng, size=192):
@@ -91,23 +99,43 @@ def render_sign(font, limit, rng, size=192):
     image = np.clip(image + ramp, 0, 255).astype(np.uint8)
     centre = (int(size / 2 + rng.uniform(-6, 6)), int(size / 2 + rng.uniform(-6, 6)))
     radius = size * rng.uniform(0.36, 0.42)
-    red = (int(rng.uniform(20, 70)), int(rng.uniform(15, 60)), int(rng.uniform(140, 230)))
-    white = tuple(int(v) for v in rng.uniform(190, 255) + rng.uniform(-10, 10, 3).clip(-10, 0))
+    red = (
+        int(rng.uniform(20, 70)),
+        int(rng.uniform(15, 60)),
+        int(rng.uniform(140, 230)),
+    )
+    white = tuple(
+        int(v) for v in rng.uniform(190, 255) + rng.uniform(-10, 10, 3).clip(-10, 0)
+    )
     cv2.circle(image, centre, int(radius), red, -1, cv2.LINE_AA)
-    cv2.circle(image, centre, int(radius * rng.uniform(0.74, 0.80)), white, -1, cv2.LINE_AA)
+    cv2.circle(
+        image, centre, int(radius * rng.uniform(0.74, 0.80)), white, -1, cv2.LINE_AA
+    )
     height = int(2 * radius * rng.uniform(0.41, 0.47))
     width = int(height * rng.uniform(0.56, 0.64))
     gap = int(height * rng.uniform(0.05, 0.12))
     text = str(limit)
-    left = centre[0] - (len(text) * width + (len(text) - 1) * gap) // 2 + int(rng.uniform(-3, 3))
+    left = (
+        centre[0]
+        - (len(text) * width + (len(text) - 1) * gap) // 2
+        + int(rng.uniform(-3, 3))
+    )
     top = centre[1] - height // 2 + int(rng.uniform(-3, 3))
     ink = rng.uniform(5, 70)
     for position, digit in enumerate(text):
-        mask = cv2.resize(digit_mask(font, digit, 160), (width, height),
-                          interpolation=cv2.INTER_AREA).astype(np.float32)[..., None] / 255
+        mask = (
+            cv2.resize(
+                digit_mask(font, digit, 160),
+                (width, height),
+                interpolation=cv2.INTER_AREA,
+            ).astype(np.float32)[..., None]
+            / 255
+        )
         x = left + position * (width + gap)
-        region = image[top:top + height, x:x + width].astype(np.float32)
-        image[top:top + height, x:x + width] = (region * (1 - mask) + ink * mask).astype(np.uint8)
+        region = image[top : top + height, x : x + width].astype(np.float32)
+        image[top : top + height, x : x + width] = (
+            region * (1 - mask) + ink * mask
+        ).astype(np.uint8)
     image = cv2.GaussianBlur(image, (0, 0), rng.uniform(1.0, 3.0))
     return cv2.resize(image, (64, 64), interpolation=cv2.INTER_AREA)
 
@@ -130,16 +158,21 @@ def renders(raw, per_font=120, seed=0, limits=(20, 30, 50, 60, 70, 80)):
 def main(argv):
     root = Path(argv[1] if len(argv) > 1 else "external/digits")
     raw = root / "raw"
-    jobs = {"svhn": (raw / "svhn" / "train_32x32.mat", svhn),
-            "fonts": (raw / "chars74k" / "EnglishFnt.tgz", chars74k_fonts),
-            "renders": (raw / "fonts", renders)}
+    jobs = {
+        "svhn": (raw / "svhn" / "train_32x32.mat", svhn),
+        "fonts": (raw / "chars74k" / "EnglishFnt.tgz", chars74k_fonts),
+        "renders": (raw / "fonts", renders),
+    }
     for name, (needed, build) in jobs.items():
         if not needed.exists() or (needed.is_dir() and not any(needed.glob("*.ttf"))):
             print(f"Skipping {name}: {needed} is missing")
             continue
         arrays = build(raw)
         np.savez_compressed(root / f"{name}.npz", **arrays)
-        print(f"Wrote {root / name}.npz: " + ", ".join(f"{k} {v.shape}" for k, v in arrays.items()))
+        print(
+            f"Wrote {root / name}.npz: "
+            + ", ".join(f"{k} {v.shape}" for k, v in arrays.items())
+        )
     return 0
 
 

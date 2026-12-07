@@ -78,16 +78,14 @@ def chroma(im):
 
 def inner(im, frac, mode):
     """Extract 1,764 HOG values from a normalized inner crop."""
-    c = int(round(S * frac))
+    c = round(S * frac)
     g = cv2.cvtColor(
-        cv2.resize(im[c: S - c, c: S - c], (S, S),
-                   interpolation=cv2.INTER_CUBIC),
+        cv2.resize(im[c : S - c, c : S - c], (S, S), interpolation=cv2.INTER_CUBIC),
         cv2.COLOR_BGR2GRAY,
     )
     if mode == "std":
         f = g.astype(np.float32)
-        g = np.clip((f - f.mean()) / (f.std() + 5) *
-                    40 + 128, 0, 255).astype(np.uint8)
+        g = np.clip((f - f.mean()) / (f.std() + 5) * 40 + 128, 0, 255).astype(np.uint8)
     elif mode == "ln":
         g = local_norm(g, 4)
     else:
@@ -99,7 +97,7 @@ LUT = np.full(256, 58, np.uint8)
 j = 0
 for c in range(256):
     bb = [c >> i & 1 for i in range(8)]
-    if sum((bb[i] != bb[(i + 1) % 8] for i in range(8))) <= 2:
+    if sum(bb[i] != bb[(i + 1) % 8] for i in range(8)) <= 2:
         LUT[c] = j
         j += 1
 assert j == 58
@@ -137,9 +135,9 @@ def lbp(g):
         (0, -1),
     ]:
         bits.append(
-            g[1 + dy: g.shape[0] - 1 + dy, 1 + dx: g.shape[1] - 1 + dx] >= center
+            g[1 + dy : g.shape[0] - 1 + dy, 1 + dx : g.shape[1] - 1 + dx] >= center
         )
-    code = sum((bits[i].astype(np.uint16) << i for i in range(8)))
+    code = sum(bits[i].astype(np.uint16) << i for i in range(8))
     labels = LUT[code]
     out = []
     for rows in np.array_split(np.arange(labels.shape[0]), 2):
@@ -166,8 +164,7 @@ def hue(im):
     # Remember, the hue is a circular value so h = 0 and h = 0.98 is almost the same color although |h1 - h2| = 0.98.
     planes = [s * np.cos(2 * np.pi * h), s * np.sin(2 * np.pi * h), s]
     return np.concatenate(
-        [cv2.resize(m, (8, 8), interpolation=cv2.INTER_AREA).ravel()
-         for m in planes]
+        [cv2.resize(m, (8, 8), interpolation=cv2.INTER_AREA).ravel() for m in planes]
     )
 
 

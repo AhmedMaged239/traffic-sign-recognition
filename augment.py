@@ -38,7 +38,9 @@ def occlude(im, rng):
         col = tuple(int(v) for v in rng.integers(0, 45, 3))
         if rng.random() < 0.3:  # scribble strokes
             p = _poly(rng, h, w, 2, 4, 0.7)
-            cv2.polylines(out, [p], False, col, int(max(1, rng.uniform(0.03, 0.08) * min(h, w))))
+            cv2.polylines(
+                out, [p], False, col, int(max(1, rng.uniform(0.03, 0.08) * min(h, w)))
+            )
         else:
             cv2.fillPoly(out, [_poly(rng, h, w)], col)
     return out
@@ -49,8 +51,13 @@ def glare(im, rng):
     layer = np.zeros((h, w), np.float32)
     for _ in range(rng.integers(1, 6)):
         c = (int(rng.uniform(0, w)), int(rng.uniform(0, h)))
-        ax = (int(rng.uniform(0.03, 0.25) * w) + 1, int(rng.uniform(0.02, 0.12) * h) + 1)
-        cv2.ellipse(layer, c, ax, rng.uniform(0, 180), 0, 360, rng.uniform(0.5, 1.0), -1)
+        ax = (
+            int(rng.uniform(0.03, 0.25) * w) + 1,
+            int(rng.uniform(0.02, 0.12) * h) + 1,
+        )
+        cv2.ellipse(
+            layer, c, ax, rng.uniform(0, 180), 0, 360, rng.uniform(0.5, 1.0), -1
+        )
     layer = cv2.GaussianBlur(layer, (0, 0), max(0.5, 0.03 * min(h, w)))[..., None]
     return np.clip(im * (1 - layer) + 255 * layer, 0, 255).astype(np.uint8)
 
@@ -59,7 +66,11 @@ def haze(im, rng):
     h, w = im.shape[:2]
     a = rng.uniform(0.2, 0.65)
     if rng.random() < 0.5:  # spatially varying veil
-        g = np.linspace(0, 1, w)[None, :] if rng.random() < 0.5 else np.linspace(0, 1, h)[:, None]
+        g = (
+            np.linspace(0, 1, w)[None, :]
+            if rng.random() < 0.5
+            else np.linspace(0, 1, h)[:, None]
+        )
         a = a * (0.4 + 0.6 * np.broadcast_to(g, (h, w)))[..., None]
     tone = rng.uniform(180, 255)
     return np.clip(im * (1 - a) + tone * a, 0, 255).astype(np.uint8)
@@ -74,13 +85,17 @@ def warp(im, rng):
     amp = rng.uniform(0.03, 0.08) * min(h, w)
     dx *= amp / (np.abs(dx).max() + 1e-6)
     dy *= amp / (np.abs(dy).max() + 1e-6)
-    return cv2.remap(im, gx + dx, gy + dy, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+    return cv2.remap(
+        im, gx + dx, gy + dy, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE
+    )
 
 
 def pixelate(im, rng):
     h, w = im.shape[:2]
     f = rng.uniform(0.25, 0.6)
-    small = cv2.resize(im, (max(4, int(w * f)), max(4, int(h * f))), interpolation=cv2.INTER_AREA)
+    small = cv2.resize(
+        im, (max(4, int(w * f)), max(4, int(h * f))), interpolation=cv2.INTER_AREA
+    )
     return cv2.resize(small, (w, h), interpolation=cv2.INTER_NEAREST)
 
 
@@ -91,13 +106,25 @@ def specks(im, rng):
         c = (int(rng.uniform(0, w)), int(rng.uniform(0, h)))
         r = max(1, int(rng.uniform(0.01, 0.035) * min(h, w)))
         v = int(rng.uniform(190, 255))
-        cv2.ellipse(out, c, (r, max(1, int(r * rng.uniform(1, 2.5)))), rng.uniform(0, 180), 0, 360,
-                    (v, v, v), -1)
+        cv2.ellipse(
+            out,
+            c,
+            (r, max(1, int(r * rng.uniform(1, 2.5)))),
+            rng.uniform(0, 180),
+            0,
+            360,
+            (v, v, v),
+            -1,
+        )
     return out
 
 
 def dark_blur(im, rng):
-    out = cv2.convertScaleAbs(im, alpha=rng.uniform(0.25, 0.7), beta=0) if rng.random() < 0.5 else im
+    out = (
+        cv2.convertScaleAbs(im, alpha=rng.uniform(0.25, 0.7), beta=0)
+        if rng.random() < 0.5
+        else im
+    )
     return cv2.GaussianBlur(out, (0, 0), rng.uniform(0.6, 1.6) * min(im.shape[:2]) / 48)
 
 
@@ -117,10 +144,16 @@ def jitter(im, rng):
     """Small geometric + photometric jitter on the raw image (before the shared 48x48 resize)."""
     h, w = im.shape[:2]
     s = min(h, w) / 48.0
-    M = cv2.getRotationMatrix2D((w / 2, h / 2), rng.uniform(-10, 10), rng.uniform(0.9, 1.1))
+    M = cv2.getRotationMatrix2D(
+        (w / 2, h / 2), rng.uniform(-10, 10), rng.uniform(0.9, 1.1)
+    )
     M[:, 2] += rng.uniform(-2, 2, 2) * s
-    out = cv2.warpAffine(im, M, (w, h), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
-    out = cv2.convertScaleAbs(out, alpha=rng.uniform(0.8, 1.2), beta=rng.uniform(-20, 20))
+    out = cv2.warpAffine(
+        im, M, (w, h), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE
+    )
+    out = cv2.convertScaleAbs(
+        out, alpha=rng.uniform(0.8, 1.2), beta=rng.uniform(-20, 20)
+    )
     if rng.random() < 0.3:
         out = cv2.GaussianBlur(out, (0, 0), rng.uniform(0.5, 1.0))
     return out
@@ -132,8 +165,11 @@ def shrink(im, rng):
     factor = rng.uniform(25, 34) / min(h, w)
     if factor >= 1:
         return im
-    return cv2.resize(im, (max(1, round(w * factor)), max(1, round(h * factor))),
-                      interpolation=cv2.INTER_AREA)
+    return cv2.resize(
+        im,
+        (max(1, round(w * factor)), max(1, round(h * factor))),
+        interpolation=cv2.INTER_AREA,
+    )
 
 
 def shrunk_copy(im, rng):
@@ -145,6 +181,7 @@ def shrunk_copy(im, rng):
 class Augmented(NamedTuple):
     """Augmented copies as a lightweight view: `blocks` is shared and never copied; `rows`
     selects the copies in this view, with their `labels` and source track `groups`."""
+
     blocks: dict
     rows: np.ndarray
     labels: np.ndarray
@@ -190,19 +227,30 @@ def build_augmented(images, labels, groups, needed, seed=0, chunk=512, shrunk=Fa
         return None
     blocks = {name: np.concatenate([p[name] for p in parts]) for name in parts[0]}
     source = np.asarray(sources, dtype=np.int64)
-    return Augmented(blocks, np.arange(len(source)), np.asarray(labels)[source],
-                     np.asarray(groups)[source])
+    return Augmented(
+        blocks,
+        np.arange(len(source)),
+        np.asarray(labels)[source],
+        np.asarray(groups)[source],
+    )
 
 
 def merge(first, second):
     """One view over two sets of copies (either may be None)."""
     if first is None or second is None:
         return first if second is None else second
-    blocks = {name: np.concatenate([first.blocks[name][first.rows],
-                                    second.blocks[name][second.rows]]) for name in first.blocks}
-    return Augmented(blocks, np.arange(len(first.rows) + len(second.rows)),
-                     np.concatenate([first.labels, second.labels]),
-                     np.concatenate([first.groups, second.groups]))
+    blocks = {
+        name: np.concatenate(
+            [first.blocks[name][first.rows], second.blocks[name][second.rows]]
+        )
+        for name in first.blocks
+    }
+    return Augmented(
+        blocks,
+        np.arange(len(first.rows) + len(second.rows)),
+        np.concatenate([first.labels, second.labels]),
+        np.concatenate([first.groups, second.groups]),
+    )
 
 
 def select(augmented, keep_groups):
@@ -213,5 +261,9 @@ def select(augmented, keep_groups):
     keep = np.isin(augmented.groups, np.asarray(sorted(keep_groups)))
     if not keep.any():
         return None
-    return Augmented(augmented.blocks, augmented.rows[keep], augmented.labels[keep],
-                     augmented.groups[keep])
+    return Augmented(
+        augmented.blocks,
+        augmented.rows[keep],
+        augmented.labels[keep],
+        augmented.groups[keep],
+    )

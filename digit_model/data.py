@@ -49,14 +49,18 @@ def gtsrb_other_limits(root, frames_per_track=10, copies=2, seed=0):
         for path in files:
             tracks.setdefault(path.stem.split("_")[0], []).append(path)
         for frames in tracks.values():
-            chosen = np.unique(np.linspace(0, len(frames) - 1, frames_per_track).astype(int))
+            chosen = np.unique(
+                np.linspace(0, len(frames) - 1, frames_per_track).astype(int)
+            )
             for index in chosen:
                 for image in variants(read_image(frames[index]), copies, rng):
                     canvas = resize(image)
                     features.append(patch_features(patch_from_sign(canvas, TENS_BOX)))
                     labels.append(OTHER)
                     if class_id == 8:
-                        features.append(patch_features(patch_from_sign(canvas, MIDDLE_BOX)))
+                        features.append(
+                            patch_features(patch_from_sign(canvas, MIDDLE_BOX))
+                        )
                         labels.append(TWO)
     return {"features": np.asarray(features, np.float32), "labels": np.asarray(labels)}
 
@@ -66,7 +70,9 @@ def degrade(patch, rng):
     out = patch.astype(np.float32)
     scale = rng.uniform(0.3, 1.0)  # lose resolution, as on distant signs
     small = cv2.resize(out, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
-    out = cv2.resize(small, (patch.shape[1], patch.shape[0]), interpolation=cv2.INTER_CUBIC)
+    out = cv2.resize(
+        small, (patch.shape[1], patch.shape[0]), interpolation=cv2.INTER_CUBIC
+    )
     out = out * rng.uniform(0.4, 1.1) + rng.uniform(-20, 40)
     out = out + rng.normal(0, rng.uniform(0, 8), out.shape)
     return np.clip(out, 0, 255).astype(np.uint8)
@@ -79,7 +85,9 @@ def glyph_rows(root, name, copies=2, seed=0):
     features, labels = [], []
     for patch, digit in zip(data["patches"], data["digits"]):
         label = {2: TWO, 3: THREE}.get(int(digit), OTHER)
-        if label == OTHER and rng.random() > 0.25:  # eight "other" digits: keep a quarter
+        if (
+            label == OTHER and rng.random() > 0.25
+        ):  # eight "other" digits: keep a quarter
             continue
         for _ in range(copies):
             features.append(patch_features(degrade(patch, rng)))
@@ -108,7 +116,10 @@ def gtsrb_negatives(root):
     return {"features": rows["features"][keep], "labels": rows["labels"][keep]}
 
 
-SOURCES = {"gtsrb": gtsrb_other_limits, "gtsrbneg": gtsrb_negatives,
-           "svhn": lambda root: glyph_rows(root, "svhn"),
-           "fonts": lambda root: glyph_rows(root, "fonts"),
-           "render": rendered_signs}
+SOURCES = {
+    "gtsrb": gtsrb_other_limits,
+    "gtsrbneg": gtsrb_negatives,
+    "svhn": lambda root: glyph_rows(root, "svhn"),
+    "fonts": lambda root: glyph_rows(root, "fonts"),
+    "render": rendered_signs,
+}

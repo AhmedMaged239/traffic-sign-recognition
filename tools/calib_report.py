@@ -38,20 +38,27 @@ def load_scores(paths):
         data = np.load(path)
         if labels is None:
             labels, fold_of, seed = data["labels"], data["fold"], int(data["seed"])
-        elif not (np.array_equal(labels, data["labels"]) and np.array_equal(fold_of, data["fold"])):
+        elif not (
+            np.array_equal(labels, data["labels"])
+            and np.array_equal(fold_of, data["fold"])
+        ):
             raise ValueError(f"{path} was made with different rows or folds")
         for member in data["members"]:
             member = str(member)
             merged[member] = {
-                fold: tuple(data[f"{member}/{fold}/{part}"]
-                            for part in ("cal_rows", "cal_scores", "valid_scores"))
-                for fold in np.unique(fold_of)}
+                fold: tuple(
+                    data[f"{member}/{fold}/{part}"]
+                    for part in ("cal_rows", "cal_scores", "valid_scores")
+                )
+                for fold in np.unique(fold_of)
+            }
     return merged, labels, fold_of, seed
 
 
 def calibrator(balanced=True):
-    return LogisticRegression(C=1.0, max_iter=2000,
-                              class_weight="balanced" if balanced else None)
+    return LogisticRegression(
+        C=1.0, max_iter=2000, class_weight="balanced" if balanced else None
+    )
 
 
 def member_probabilities(scores, labels, fold_of, extra=None, use_extra=False):
@@ -66,11 +73,16 @@ def member_probabilities(scores, labels, fold_of, extra=None, use_extra=False):
             # Standardise the extra inputs on the calibration rows only: unscaled, the small
             # NCC values are squeezed out by the calibrator's regularisation.
             scaler = StandardScaler().fit(cal_extra)
-            cal_extra, valid_extra = scaler.transform(cal_extra), scaler.transform(valid_extra)
+            cal_extra, valid_extra = (
+                scaler.transform(cal_extra),
+                scaler.transform(valid_extra),
+            )
             cal_scores = np.hstack([cal_scores, cal_extra])
             valid_scores = np.hstack([valid_scores, valid_extra])
         model = calibrator().fit(cal_scores, labels[cal_rows])
-        out[np.ix_(valid, model.classes_.astype(int))] = model.predict_proba(valid_scores)
+        out[np.ix_(valid, model.classes_.astype(int))] = model.predict_proba(
+            valid_scores
+        )
     return out
 
 
@@ -100,10 +112,14 @@ def digit_probabilities(digit, labels, fold_of):
         cal_rows = digit[f"DIGIT/{fold}/cal_rows"]
         cal_rows = cal_rows[labels[cal_rows] < 2]
         valid = np.flatnonzero(fold_of == fold)
-        cal = np.hstack([digit[f"DIGIT/{fold}/pre_all"][cal_rows], digit["N"][cal_rows]])
+        cal = np.hstack(
+            [digit[f"DIGIT/{fold}/pre_all"][cal_rows], digit["N"][cal_rows]]
+        )
         val = np.hstack([digit[f"DIGIT/{fold}/post_all"][valid], digit["N"][valid]])
-        model = make_pipeline(StandardScaler(), LogisticRegression(
-            C=0.1, max_iter=2000, class_weight="balanced"))
+        model = make_pipeline(
+            StandardScaler(),
+            LogisticRegression(C=0.1, max_iter=2000, class_weight="balanced"),
+        )
         out[valid, :2] = model.fit(cal, labels[cal_rows]).predict_proba(val)
     return out
 
@@ -120,13 +136,17 @@ def calibration_ensemble(scores, labels, fold, rows):
         position = {row: i for i, row in enumerate(cal_rows)}
         out = np.zeros((len(rows), 5))
         out[:, model.classes_.astype(int)] = model.predict_proba(
-            cal_scores[[position[r] for r in rows]])
+            cal_scores[[position[r] for r in rows]]
+        )
         per_member[member] = out
     return ensemble(per_member)
 
 
 def log_odds(probabilities):
-    p0, p1 = np.clip(probabilities[:, 0], 1e-6, None), np.clip(probabilities[:, 1], 1e-6, None)
+    p0, p1 = (
+        np.clip(probabilities[:, 0], 1e-6, None),
+        np.clip(probabilities[:, 1], 1e-6, None),
+    )
     return np.log(p0 / p1)[:, None]
 
 
@@ -147,8 +167,12 @@ def arbiter(standard, scores, digit, labels, fold_of, kind="both", balanced=Fals
         if kind in ("ncc", "both"):
             parts_cal.append(digit["N"][cal])
             parts_valid.append(digit["N"][valid])
-        model = make_pipeline(StandardScaler(), LogisticRegression(
-            C=0.1, max_iter=2000, class_weight="balanced" if balanced else None))
+        model = make_pipeline(
+            StandardScaler(),
+            LogisticRegression(
+                C=0.1, max_iter=2000, class_weight="balanced" if balanced else None
+            ),
+        )
         model.fit(np.hstack(parts_cal), labels[cal])
         share = model.predict_proba(np.hstack(parts_valid))[:, 0]
         chosen = standard[valid].argmax(axis=1) < 2
@@ -166,20 +190,35 @@ def ensemble(per_member, specialist_weight=0.3):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("scores", type=Path, nargs="+")
-    parser.add_argument("--digit", type=Path, default=None,
-                        help="digit_model.train --save-scores file of the same seed")
-    parser.add_argument("--base-oof", type=Path, default=None,
-                        help="train.py --save-oof file: members missing from the score files "
-                             "use their saved probabilities (they cannot get digit inputs)")
-    parser.add_argument("--oof", type=Path, default=None,
-                        help="train.py --save-oof file of the same run: check the replay is exact")
+    parser.add_argument(
+        "--digit",
+        type=Path,
+        default=None,
+        help="digit_model.train --save-scores file of the same seed",
+    )
+    parser.add_argument(
+        "--base-oof",
+        type=Path,
+        default=None,
+        help="train.py --save-oof file: members missing from the score files "
+        "use their saved probabilities (they cannot get digit inputs)",
+    )
+    parser.add_argument(
+        "--oof",
+        type=Path,
+        default=None,
+        help="train.py --save-oof file of the same run: check the replay is exact",
+    )
     args = parser.parse_args(argv)
     scores, labels, fold_of, seed = load_scores(args.scores)
     print(f"== {', '.join(p.name for p in args.scores)} (seed {seed}) ==")
     per_member = {m: member_probabilities(scores[m], labels, fold_of) for m in scores}
     if args.base_oof is not None:
         saved = np.load(args.base_oof)
-        if not (np.array_equal(saved["labels"], labels) and np.array_equal(saved["fold"], fold_of)):
+        if not (
+            np.array_equal(saved["labels"], labels)
+            and np.array_equal(saved["fold"], fold_of)
+        ):
             raise ValueError("--base-oof was made with different rows or folds")
         names = [str(m) for m in saved["members"]]
         for m in set(SPECS) - set(scores):
@@ -197,7 +236,10 @@ def main(argv=None):
             print(f"  replay vs saved OOF, member {name}: max |diff| {gap:.2e}")
     if args.digit is not None:
         digit = np.load(args.digit)
-        if not (np.array_equal(digit["labels"], labels) and np.array_equal(digit["fold"], fold_of)):
+        if not (
+            np.array_equal(digit["labels"], labels)
+            and np.array_equal(digit["fold"], fold_of)
+        ):
             raise ValueError("Digit scores were made with different rows or folds")
         print(f"-- digit model {args.digit.name} (sources {list(digit['sources'])})")
         for members, label in ((["SP"], "SP"), (list(SPECS), "all members")):
@@ -207,19 +249,34 @@ def main(argv=None):
                 variant = dict(per_member)
                 for m in members:
                     variant[m] = member_probabilities(
-                        scores[m], labels, fold_of,
-                        digit_inputs(digit, fold_of, scores, m, kind), use_extra=True)
-                show(f"  (F) {label} calibrators + digit {kind}", ensemble(variant), labels)
+                        scores[m],
+                        labels,
+                        fold_of,
+                        digit_inputs(digit, fold_of, scores, m, kind),
+                        use_extra=True,
+                    )
+                show(
+                    f"  (F) {label} calibrators + digit {kind}",
+                    ensemble(variant),
+                    labels,
+                )
         if set(SPECS) <= set(scores):
             for kind in ("ncc", "svm", "both"):
                 for balanced in (False, True):
-                    show(f"  (A) arbiter, digit {kind}, balanced {balanced}",
-                         arbiter(standard, scores, digit, labels, fold_of, kind, balanced),
-                         labels)
+                    show(
+                        f"  (A) arbiter, digit {kind}, balanced {balanced}",
+                        arbiter(
+                            standard, scores, digit, labels, fold_of, kind, balanced
+                        ),
+                        labels,
+                    )
         own = digit_probabilities(digit, labels, fold_of)
         for weight in (0.2, 0.3, 0.5):
-            show(f"  (P) re-split 20/30 with digit, weight {weight}",
-                 digit_blend(standard, own, weight, 2), labels)
+            show(
+                f"  (P) re-split 20/30 with digit, weight {weight}",
+                digit_blend(standard, own, weight, 2),
+                labels,
+            )
     return 0
 
 
