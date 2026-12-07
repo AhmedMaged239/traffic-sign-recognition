@@ -113,6 +113,7 @@ def svm_decision_function(pipeline, X, chunk=256):
 
 class Member:
     COMPONENTS, C = 256, 10  # PCA size and SVM regularisation shared by all members
+    CACHE_MB = 128  # libsvm kernel cache while fitting: speed only, never changes the solution
 
     def __init__(self, model_id, balanced_calibration=False):
         self.model_id = model_id
@@ -137,7 +138,7 @@ class Member:
             ("scale", MemorySafeScaler(copy=False)),
             ("pca", PCA(components, svd_solver="randomized", random_state=0)),
             ("clf", SVC(C=self.C, kernel="rbf", gamma="scale", probability=False,
-                        decision_function_shape="ovr", random_state=42, cache_size=128)),
+                        decision_function_shape="ovr", random_state=42, cache_size=self.CACHE_MB)),
         ])
         return estimator.fit(training, training_labels)
 

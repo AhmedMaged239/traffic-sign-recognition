@@ -9,6 +9,7 @@ import os
 import re
 import time
 import zipfile
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import NamedTuple
 
@@ -43,6 +44,7 @@ from inference import (
 )
 
 ROOT = Path(__file__).resolve().parent
+JOBS = {"n": 1}  # members fitted at once (train.py --jobs)
 
 
 def augment_counts():
@@ -149,13 +151,19 @@ def fit_members(blocks, labels, groups, augmented=None, balanced_calibration=Tru
     fit, calibration = group_holdout(labels, groups, fraction=0.2, seed=17)
     extra = select(augmented, set(groups[fit]))
     check_track_disjoint(extra, groups[calibration], "calibration")
-    members = {}
-    for model_id in member_ids or SPECS:
+    def fit_one(model_id):
         started = time.time()
-        members[model_id] = Member(model_id, balanced_calibration).fit_blocks(
+        member = Member(model_id, balanced_calibration).fit_blocks(
             blocks, labels, fit, calibration, extra, augmented, refit)
         print(f"Fitted {model_id} in {time.time() - started:.1f}s", flush=True)
-    return members, fit, calibration
+        return member
+
+    # Members are independent; libsvm releases the GIL while fitting, so threads run the fits
+    # in parallel without copying the feature arrays. Results keep SPECS order.
+    ids = list(member_ids or SPECS)
+    with ThreadPoolExecutor(max_workers=max(1, min(JOBS["n"], len(ids)))) as pool:
+        fitted = list(pool.map(fit_one, ids))
+    return dict(zip(ids, fitted)), fit, calibration
 
 
 def drop_calibration_scores(members):
@@ -463,6 +471,12 @@ def main(argv=None):
     parser.add_argument("--broad-skip", default="", metavar="CLASSES",
                         help="With --broad-copies: comma-separated classes that keep the "
                              "original jitter copies (e.g. 0)")
+    parser.add_argument("--jobs", type=int, default=min(5, os.cpu_count() or 1),
+                        help="Members fitted at once, in threads (default: CPU count, max 5). "
+                             "Same model for any value; each concurrent fit holds its own "
+                             "training matrix, so memory grows with it")
+    parser.add_argument("--svm-cache-mb", type=int, default=None,
+                        help="libsvm kernel cache per fit in MB (speed only; default 128)")
     parser.add_argument("--prepare-only", action="store_true",
                         help="Build the --cache-dir feature caches and exit")
     args = parser.parse_args(argv)
@@ -471,6 +485,9 @@ def main(argv=None):
         parser.error("--fold needs --k-fold and --fold-out, and no --output-zip")
     if (args.stress or args.external_zips) and args.fold is None:
         parser.error("--stress and --external-zips need --fold")
+    JOBS["n"] = max(1, args.jobs)
+    if args.svm_cache_mb is not None:
+        Member.CACHE_MB = args.svm_cache_mb
     if args.member_c is not None:
         Member.C = args.member_c
     if args.broad_copies:
