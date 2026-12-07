@@ -42,37 +42,26 @@ MODEL = load_model()
 print("Model loaded.", flush=True)
 
 
-def load_image_to_bgr(
-    image_input: np.ndarray | str | Path | Image.Image | None,
-) -> np.ndarray | None:
-    """Load an image from a filepath, PIL Image, or NumPy array and convert to contiguous uint8 BGR.
+def load_image_to_bgr(image_input: str | Path | None) -> np.ndarray | None:
+    """Load an image file as contiguous uint8 BGR (None if there is no such file).
 
-    Supports .ppm, .png, .jpg, .jpeg, .bmp, .webp, and other formats.
+    The upload widget passes a file path (type="filepath"). Supports .ppm, .png, .jpg, .jpeg,
+    .bmp, .webp, and other formats.
     """
     if image_input is None:
         return None
-    if isinstance(image_input, (str, Path)):
-        path = str(image_input)
-        if not os.path.exists(path):
-            return None
-        im = cv2.imdecode(np.fromfile(path, np.uint8), cv2.IMREAD_COLOR)
-        if im is None:  # formats this OpenCV build cannot decode: try Pillow
-            pil_img = Image.open(path).convert("RGB")
-            im = cv2.cvtColor(np.array(pil_img), cv2.COLOR_RGB2BGR)
-        return to_bgr(im)
-    if isinstance(image_input, Image.Image):
-        rgb = np.array(image_input.convert("RGB"))
-        return cv2.cvtColor(to_bgr(rgb), cv2.COLOR_RGB2BGR)
-    if isinstance(image_input, np.ndarray):
-        # Gradio provides RGB for numpy type
-        return cv2.cvtColor(to_bgr(image_input), cv2.COLOR_RGB2BGR)
-    if hasattr(image_input, "name"):
-        return load_image_to_bgr(image_input.name)
-    return None
+    path = str(image_input)
+    if not os.path.exists(path):
+        return None
+    im = cv2.imdecode(np.fromfile(path, np.uint8), cv2.IMREAD_COLOR)
+    if im is None:  # formats this OpenCV build cannot decode: try Pillow
+        pil_img = Image.open(path).convert("RGB")
+        im = cv2.cvtColor(np.array(pil_img), cv2.COLOR_RGB2BGR)
+    return to_bgr(im)
 
 
 def predict_with_preview(
-    image_input: np.ndarray | str | Path | None,
+    image_input: str | Path | None,
 ) -> tuple[np.ndarray | None, dict[str, float]]:
     """Predict traffic sign class and return (RGB preview, confidence dictionary)."""
     if image_input is None:
@@ -86,23 +75,6 @@ def predict_with_preview(
     preds = {CLASS_NAMES[i]: float(probabilities[i]) for i in range(5)}
     rgb_preview = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
     return rgb_preview, preds
-
-
-def predict(image: np.ndarray | str | Path | None) -> dict[str, float]:
-    """Predict the traffic sign class from an uploaded image or filepath.
-
-    Parameters
-    ----------
-    image : np.ndarray | str | Path | None
-        RGB uint8 image, filepath (.ppm, .png, etc.), or None if cleared.
-
-    Returns
-    -------
-    dict[str, float]
-        Mapping from class name to probability, consumed by gr.Label.
-    """
-    _, preds = predict_with_preview(image)
-    return preds
 
 
 # Gradio UI with support for standard images and .ppm files

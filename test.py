@@ -116,11 +116,6 @@ def evaluate_official_test(model, images_zip, labels_zip):
         return evaluate_external(model, root)
 
 
-# Aliases kept for callers that import these names.
-test_external = evaluate_external
-test_official = evaluate_official_test
-
-
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description="Evaluate traffic sign model on external test data."
