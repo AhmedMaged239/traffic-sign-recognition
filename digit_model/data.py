@@ -22,6 +22,7 @@ OTHER_LIMITS = {2: 50, 3: 60, 4: 70, 5: 80, 7: 100, 8: 120}
 
 
 def refuse_forbidden(path):
+    """`path` as a Path, unless it names a dataset that may contain the hidden test."""
     if any(word in str(path).lower() for word in FORBIDDEN):
         raise ValueError(f"Refusing a source that may overlap the hidden test: {path}")
     return Path(path)

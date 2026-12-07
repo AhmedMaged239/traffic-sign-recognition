@@ -36,6 +36,7 @@ from train import (
 
 
 def missing():
+    """`build` callback for cached_arrays: this tool only reads existing caches."""
     raise SystemExit(
         "Feature cache missing: run train.py --cache-dir .cache (and "
         "python -m digit_model.train for block D) first"

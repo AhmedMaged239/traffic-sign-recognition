@@ -24,6 +24,7 @@ SHRINK_COPIES = {0: 6, 1: 2, 2: 1, 3: 1, 4: 1}
 
 
 def _poly(rng, h, w, n_min=3, n_max=6, scale=0.5):
+    """Random polygon (int32 points) around a random centre inside an h x w image."""
     cx, cy = rng.uniform(0.1, 0.9) * w, rng.uniform(0.1, 0.9) * h
     n = rng.integers(n_min, n_max + 1)
     ang = np.sort(rng.uniform(0, 2 * np.pi, n))
@@ -32,6 +33,7 @@ def _poly(rng, h, w, n_min=3, n_max=6, scale=0.5):
 
 
 def occlude(im, rng):
+    """1-3 dark filled polygons or scribbled strokes (occluders)."""
     out = im.copy()
     h, w = im.shape[:2]
     for _ in range(rng.integers(1, 4)):
@@ -47,6 +49,7 @@ def occlude(im, rng):
 
 
 def glare(im, rng):
+    """1-5 soft white ellipses blended over the image (reflections)."""
     h, w = im.shape[:2]
     layer = np.zeros((h, w), np.float32)
     for _ in range(rng.integers(1, 6)):
@@ -63,6 +66,7 @@ def glare(im, rng):
 
 
 def haze(im, rng):
+    """Blend towards a light grey veil, uniform or fading across the image."""
     h, w = im.shape[:2]
     a = rng.uniform(0.2, 0.65)
     if rng.random() < 0.5:  # spatially varying veil
@@ -77,6 +81,7 @@ def haze(im, rng):
 
 
 def warp(im, rng):
+    """Smooth random elastic displacement of up to 3-8% of the image size."""
     h, w = im.shape[:2]
     gx, gy = np.meshgrid(np.arange(w, dtype=np.float32), np.arange(h, dtype=np.float32))
     k = max(3, int(0.25 * min(h, w)) | 1)
@@ -91,6 +96,7 @@ def warp(im, rng):
 
 
 def pixelate(im, rng):
+    """Downscale to 25-60% and scale back up with nearest-neighbour blocks."""
     h, w = im.shape[:2]
     f = rng.uniform(0.25, 0.6)
     small = cv2.resize(
@@ -100,6 +106,7 @@ def pixelate(im, rng):
 
 
 def specks(im, rng):
+    """5-39 small bright ellipses (snow specks)."""
     out = im.copy()
     h, w = im.shape[:2]
     for _ in range(rng.integers(5, 40)):
@@ -120,6 +127,7 @@ def specks(im, rng):
 
 
 def dark_blur(im, rng):
+    """Gaussian blur, after darkening the image half of the time."""
     out = (
         cv2.convertScaleAbs(im, alpha=rng.uniform(0.25, 0.7), beta=0)
         if rng.random() < 0.5
@@ -128,6 +136,7 @@ def dark_blur(im, rng):
     return cv2.GaussianBlur(out, (0, 0), rng.uniform(0.6, 1.6) * min(im.shape[:2]) / 48)
 
 
+# Corruption kinds and the probability of drawing each.
 OPS = (occlude, glare, haze, warp, pixelate, specks, dark_blur)
 OP_PROBS = (0.28, 0.14, 0.14, 0.06, 0.14, 0.12, 0.12)
 

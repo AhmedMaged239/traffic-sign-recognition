@@ -26,6 +26,7 @@ PATCH = (24, 40)  # width, height; must match digit_model/features.py
 
 
 def svhn(raw, per_digit=2500, seed=0):
+    """Up to `per_digit` SVHN house-number crops per digit, as grey 24x40 patches."""
     from scipy.io import loadmat
 
     data = loadmat(raw / "svhn" / "train_32x32.mat")
@@ -62,6 +63,7 @@ def glyph_patch(mask):
 
 
 def chars74k_fonts(raw):
+    """Every Chars74K computer-font digit (Sample001-010), as 24x40 patches."""
     patches, labels = [], []
     with tarfile.open(raw / "chars74k" / "EnglishFnt.tgz") as archive:
         for member in archive:  # read in memory; nothing is extracted to disk
@@ -80,6 +82,7 @@ def chars74k_fonts(raw):
 
 
 def digit_mask(font, digit, height):
+    """uint8 ink mask (0/255) of one digit in `font`, cropped to its ink."""
     from PIL import Image, ImageDraw
 
     canvas = Image.new("L", (height * 3, height * 3), 0)
@@ -141,6 +144,8 @@ def render_sign(font, limit, rng, size=192):
 
 
 def renders(raw, per_font=120, seed=0, limits=(20, 30, 50, 60, 70, 80)):
+    """Synthetic signs per font in raw/fonts: `per_font` each of 20 and 30, a quarter as
+    many of every other limit."""
     from PIL import ImageFont
 
     rng = np.random.default_rng(seed)
@@ -156,6 +161,7 @@ def renders(raw, per_font=120, seed=0, limits=(20, 30, 50, 60, 70, 80)):
 
 
 def main(argv):
+    """Build every dataset whose download is present; argv[1] is the root folder."""
     root = Path(argv[1] if len(argv) > 1 else "external/digits")
     raw = root / "raw"
     jobs = {

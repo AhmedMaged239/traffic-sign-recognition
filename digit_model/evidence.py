@@ -47,6 +47,7 @@ class DigitEvidence:
         digit_model.register(self.templates)
 
     def fit_svm(self, X, y):
+        """(Re)fit the digit SVM pipeline on block-D rows X with digit labels y."""
         self.estimator = DigitModel("svc", self.components)._fit_estimator(X, y)
         return self
 
@@ -60,6 +61,7 @@ class DigitEvidence:
         )
 
     def features(self, blocks, probabilities):
+        """The share model's inputs; arbiter mode prepends the ensemble's log-odds."""
         inputs = self.inputs(blocks)
         if self.mode == "arbiter":
             inputs = np.hstack([log_odds(probabilities), inputs])

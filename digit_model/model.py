@@ -71,14 +71,17 @@ class DigitModel:
         return estimator.fit(X, y)
 
     def _scores(self, X):
+        """Calibrator inputs: SVM decision values, or MLP log-probabilities."""
         if self.kind == "svc":
             return self.estimator.decision_function(X)
         return np.log(np.clip(self.estimator.predict_proba(X), 1e-6, 1.0))
 
     def raw_scores(self, X):
+        """Uncalibrated scores of the current (refitted, if refit) classifier."""
         return self._scores(X)
 
     def pre_refit_scores(self, X):
+        """Uncalibrated scores of the classifier fitted before any refit."""
         estimator, self.estimator = self.estimator, self._pre_refit
         try:
             return self._scores(X)

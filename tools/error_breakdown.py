@@ -61,6 +61,7 @@ def describe(label, name):
 
 
 def main(argv):
+    """Print the error tables for the OOF file argv[1] (from train.py --save-oof)."""
     data = np.load(argv[1])
     labels, names, groups = data["labels"], data["names"], data["groups"]
     predictions = ensemble(data["probabilities"][0].astype(np.float64)).argmax(axis=1)

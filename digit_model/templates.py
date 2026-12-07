@@ -18,6 +18,7 @@ WIDTH_FRACTION = 0.56  # digit width / height on German speed-limit signs
 
 
 def glyph_mask(font_bytes, character):
+    """Float 0/1 ink mask of `character`, rendered large and cropped to its ink."""
     from PIL import Image, ImageDraw, ImageFont
 
     font = ImageFont.truetype(io.BytesIO(font_bytes), 200)

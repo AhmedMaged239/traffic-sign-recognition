@@ -34,10 +34,12 @@ def digit_blend(probabilities, digit, weight, classes=2):
 
 
 def summary(probabilities, labels):
+    """Weighted F1, class-0 F1, error count and the two main confusions (both ways)."""
     predictions = probabilities.argmax(axis=1)
     wrong = predictions != labels
 
     def pair(a, b):
+        """Errors between classes a and b, in either direction."""
         return int(
             (
                 wrong
@@ -58,6 +60,7 @@ def summary(probabilities, labels):
 
 
 def show(title, probabilities, labels, extra=""):
+    """Print one summary line and return the summary."""
     s = summary(probabilities, labels)
     print(
         f"{title:<46} wF1 {s['wF1']:.4f}  class-0 F1 {s['F1_0']:.4f}  errors {s['errors']:>3}  "

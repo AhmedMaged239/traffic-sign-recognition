@@ -56,6 +56,7 @@ def load_scores(paths):
 
 
 def calibrator(balanced=True):
+    """A fresh member calibrator, configured as in inference.Member.fit_blocks."""
     return LogisticRegression(
         C=1.0, max_iter=2000, class_weight="balanced" if balanced else None
     )
@@ -143,6 +144,7 @@ def calibration_ensemble(scores, labels, fold, rows):
 
 
 def log_odds(probabilities):
+    """log P(20) / P(30), as one column (same as digit_model.evidence.log_odds)."""
     p0, p1 = (
         np.clip(probabilities[:, 0], 1e-6, None),
         np.clip(probabilities[:, 1], 1e-6, None),
@@ -183,6 +185,7 @@ def arbiter(standard, scores, digit, labels, fold_of, kind="both", balanced=Fals
 
 
 def ensemble(per_member, specialist_weight=0.3):
+    """The T1 graph on {member id: probabilities}: mean of the base, then SP."""
     base = np.mean([per_member[m] for m in BASE], axis=0)
     return specialist_blend(base, per_member["SP"], specialist_weight)
 

@@ -14,7 +14,9 @@ from PIL import Image
 from features import to_bgr
 from inference import load_model
 
-# Prevent __pycache__ clutter and limit thread usage (matches predict.py).
+# Avoid __pycache__ clutter and ask for single-threaded BLAS/OpenMP, as predict.py does.
+# Unlike predict.py this runs after numpy and OpenCV are imported, so libraries that read
+# these variables at import time may not honour the thread limits.
 sys.dont_write_bytecode = True
 for _var in (
     "OMP_NUM_THREADS",
@@ -53,10 +55,8 @@ def load_image_to_bgr(
         path = str(image_input)
         if not os.path.exists(path):
             return None
-        # Handle file paths including PPM
         im = cv2.imdecode(np.fromfile(path, np.uint8), cv2.IMREAD_COLOR)
-        if im is None:
-            # Fallback to PIL in case OpenCV build has issues with certain PPM variants
+        if im is None:  # formats this OpenCV build cannot decode: try Pillow
             pil_img = Image.open(path).convert("RGB")
             im = cv2.cvtColor(np.array(pil_img), cv2.COLOR_RGB2BGR)
         return to_bgr(im)
