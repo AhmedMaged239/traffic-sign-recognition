@@ -27,8 +27,12 @@ class DigitModel:
         given (the fitting and calibration tracks together), the classifier is then fitted
         again on them and the calibrator is kept."""
         self.estimator = self._fit_estimator(X, y)
-        self._pre_refit = self.estimator  # kept for score dumps (train.py --save-scores)
-        self.calibrator = LogisticRegression(C=1.0, max_iter=2000, class_weight="balanced")
+        self._pre_refit = (
+            self.estimator
+        )  # kept for score dumps (train.py --save-scores)
+        self.calibrator = LogisticRegression(
+            C=1.0, max_iter=2000, class_weight="balanced"
+        )
         self.calibrator.fit(self._scores(calibration_X), calibration_y)
         if not np.array_equal(self.calibrator.classes_, np.arange(3)):
             raise ValueError("Digit calibration data must contain 2, 3 and other")
@@ -39,27 +43,45 @@ class DigitModel:
     def _fit_estimator(self, X, y):
         components = min(self.components, len(X) - 1, X.shape[1])
         if self.kind == "svc":
-            classifier = SVC(C=10, kernel="rbf", gamma="scale", decision_function_shape="ovr",
-                             random_state=42, cache_size=256)
+            classifier = SVC(
+                C=10,
+                kernel="rbf",
+                gamma="scale",
+                decision_function_shape="ovr",
+                random_state=42,
+                cache_size=256,
+            )
         elif self.kind == "mlp":  # dense layers only; no convolutions
-            classifier = MLPClassifier((256, 64), alpha=1e-3, early_stopping=True,
-                                       max_iter=200, random_state=42)
+            classifier = MLPClassifier(
+                (256, 64),
+                alpha=1e-3,
+                early_stopping=True,
+                max_iter=200,
+                random_state=42,
+            )
         else:
             raise ValueError(f"Unknown digit model kind: {self.kind}")
-        estimator = Pipeline([("scale", StandardScaler()),
-                              ("pca", PCA(components, svd_solver="randomized", random_state=0)),
-                              ("clf", classifier)])
+        estimator = Pipeline(
+            [
+                ("scale", StandardScaler()),
+                ("pca", PCA(components, svd_solver="randomized", random_state=0)),
+                ("clf", classifier),
+            ]
+        )
         return estimator.fit(X, y)
 
     def _scores(self, X):
+        """Calibrator inputs: SVM decision values, or MLP log-probabilities."""
         if self.kind == "svc":
             return self.estimator.decision_function(X)
         return np.log(np.clip(self.estimator.predict_proba(X), 1e-6, 1.0))
 
     def raw_scores(self, X):
+        """Uncalibrated scores of the current (refitted, if refit) classifier."""
         return self._scores(X)
 
     def pre_refit_scores(self, X):
+        """Uncalibrated scores of the classifier fitted before any refit."""
         estimator, self.estimator = self.estimator, self._pre_refit
         try:
             return self._scores(X)

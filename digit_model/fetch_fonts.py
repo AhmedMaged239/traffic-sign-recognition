@@ -16,10 +16,14 @@ from digit_model.train import FONT_DIR
 
 BASE = "https://github.com/google/fonts/raw/main/ofl"
 FONTS = {
-    "Barlow-Medium.ttf": (f"{BASE}/barlow/Barlow-Medium.ttf",
-                          "f8906f762cb73dca441da034bc363b2d8e2e68bc10d5c05e58717646c20cc4b4"),
-    "Overpass-wght.ttf": (f"{BASE}/overpass/Overpass%5Bwght%5D.ttf",
-                          "970717df17a7f9911dee45f60695d05bfa9d745fa0a11fc5c348371fa21f0073"),
+    "Barlow-Medium.ttf": (
+        f"{BASE}/barlow/Barlow-Medium.ttf",
+        "f8906f762cb73dca441da034bc363b2d8e2e68bc10d5c05e58717646c20cc4b4",
+    ),
+    "Overpass-wght.ttf": (
+        f"{BASE}/overpass/Overpass%5Bwght%5D.ttf",
+        "970717df17a7f9911dee45f60695d05bfa9d745fa0a11fc5c348371fa21f0073",
+    ),
 }
 
 

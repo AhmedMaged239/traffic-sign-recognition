@@ -11,8 +11,9 @@ def affine(im, scale=1.0, angle=0.0):
     """Zoom/rotate about the image centre; parameters stay inside augment.jitter's range."""
     h, w = im.shape[:2]
     matrix = cv2.getRotationMatrix2D((w / 2, h / 2), angle, scale)
-    return cv2.warpAffine(im, matrix, (w, h), flags=cv2.INTER_LINEAR,
-                          borderMode=cv2.BORDER_REPLICATE)
+    return cv2.warpAffine(
+        im, matrix, (w, h), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE
+    )
 
 
 def median(im):
