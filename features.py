@@ -1,5 +1,19 @@
-"""Shared, deterministic T1 feature extraction for training and inference."""
-# General Note: INTER_AREA is better for downsampling, INTER_LINEAR for upsampling.
+"""Shared, deterministic T1 feature extraction for training and inference.
+
+Every image is first resized to a 48x48 BGR canvas; each feature block is then a fixed-length
+float32 vector computed from that canvas:
+
+    C  128   red/blue chromaticity, 8x8 per channel          (chroma)
+    A  1764  HOG of the inner crop, global contrast norm.     (inner, 20% margin)
+    B  1764  HOG of the inner crop, local contrast norm.      (inner, 25% margin)
+    L  236   uniform-LBP histograms of the centre             (texture)
+    U  3528  HOG of the U and V colour channels               (yuv_hog)
+    H  192   saturation-weighted circular hue, 8x8 per plane  (hue)
+
+digit_model registers two more blocks at run time (D and N, see digit_model/__init__.py).
+The fitted members depend on these exact values: any change here means retraining. Training
+caches are keyed on this file's bytes, so editing it also invalidates them.
+"""
 
 from pathlib import Path
 
@@ -7,7 +21,7 @@ import cv2
 import numpy as np
 
 cv2.setNumThreads(1)
-S = 48
+S = 48  # side of the shared square canvas
 HOG = cv2.HOGDescriptor((48, 48), (12, 12), (6, 6), (6, 6), 9)
 
 
@@ -43,7 +57,7 @@ def read_image(path):
 
 
 def resize(im):
-    """Use the original 48 x 48 canvas and interpolation decision."""
+    """Resize to the 48x48 canvas: INTER_AREA when shrinking, INTER_LINEAR when enlarging."""
     im = to_bgr(im)
     return cv2.resize(
         im,
@@ -52,76 +66,88 @@ def resize(im):
     )
 
 
-def local_norm(g, sigma):
-    """Apply the original local contrast normalization."""
-    g = g.astype(np.float32)
-    d = g - cv2.GaussianBlur(g, (0, 0), sigma)
-    s = np.sqrt(cv2.GaussianBlur(d * d, (0, 0), sigma)) + 8.0
-    return np.clip(d / s * 40 + 128, 0, 255).astype(np.uint8)
+def local_norm(grey, sigma):
+    """Local contrast normalisation: subtract the Gaussian-blurred mean, divide by the local
+    standard deviation (+8), and map back to uint8 around 128."""
+    grey = grey.astype(np.float32)
+    detail = grey - cv2.GaussianBlur(grey, (0, 0), sigma)
+    spread = np.sqrt(cv2.GaussianBlur(detail * detail, (0, 0), sigma)) + 8.0
+    return np.clip(detail / spread * 40 + 128, 0, 255).astype(np.uint8)
 
 
 def chroma(im):
-    """Return the 128-dimensional red/blue chromaticity block C."""
-    f = im.astype(np.float32) + 1
-    # ..., means here all the dimensions of the array except the last one, which is the color channels (BGR).
-    b, g, r = (f[..., 0], f[..., 1], f[..., 2])
-    s = b + g + r
+    """Return the 128-dimensional red/blue chromaticity block C.
+
+    Per pixel, "redness" (r - max(g, b)) / (b + g + r) and "blueness" (b - max(g, r)) / (...),
+    each averaged down to 8x8 and multiplied by 3. The +1 avoids dividing by zero.
+    """
+    pixels = im.astype(np.float32) + 1
+    b, g, r = (pixels[..., 0], pixels[..., 1], pixels[..., 2])
+    total = b + g + r
     return np.concatenate(
         [
-            # ravel flattens the array, and *3 scales the values to a range of 0-3.
             cv2.resize(m, (8, 8), interpolation=cv2.INTER_AREA).ravel() * 3
-            # it goes through the two channels (r and b)
-            for m in ((r - np.maximum(g, b)) / s, (b - np.maximum(g, r)) / s)
+            for m in ((r - np.maximum(g, b)) / total, (b - np.maximum(g, r)) / total)
         ]
     )
 
 
 def inner(im, frac, mode):
-    """Extract 1,764 HOG values from a normalized inner crop."""
-    c = round(S * frac)
-    g = cv2.cvtColor(
-        cv2.resize(im[c : S - c, c : S - c], (S, S), interpolation=cv2.INTER_CUBIC),
+    """Extract 1,764 HOG values from a normalized inner crop.
+
+    The crop drops a margin of `frac` of the side on every edge (mostly the sign's border and
+    background), is enlarged back to 48x48 and contrast-normalised: "std" uses the crop's
+    global mean and standard deviation, "ln" uses local_norm.
+    """
+    margin = round(S * frac)
+    grey = cv2.cvtColor(
+        cv2.resize(
+            im[margin : S - margin, margin : S - margin],
+            (S, S),
+            interpolation=cv2.INTER_CUBIC,
+        ),
         cv2.COLOR_BGR2GRAY,
     )
     if mode == "std":
-        f = g.astype(np.float32)
-        g = np.clip((f - f.mean()) / (f.std() + 5) * 40 + 128, 0, 255).astype(np.uint8)
+        values = grey.astype(np.float32)
+        grey = np.clip(
+            (values - values.mean()) / (values.std() + 5) * 40 + 128, 0, 255
+        ).astype(np.uint8)
     elif mode == "ln":
-        g = local_norm(g, 4)
+        grey = local_norm(grey, 4)
     else:
         raise ValueError(f"Unsupported normalization: {mode}")
-    return HOG.compute(g).ravel()
+    return HOG.compute(grey).ravel()
 
 
-LUT = np.full(256, 58, np.uint8)
-j = 0
-for c in range(256):
-    bb = [c >> i & 1 for i in range(8)]
-    if sum(bb[i] != bb[(i + 1) % 8] for i in range(8)) <= 2:
-        LUT[c] = j
-        j += 1
-assert j == 58
+def _uniform_lbp_lut():
+    """Map each 8-bit LBP code to its histogram bin.
+
+    A code is "uniform" if its circular bit pattern has at most two 0/1 transitions. There
+    are 58 such codes (all zeros, all ones, and 7 run lengths of ones x 8 rotations); each
+    gets its own bin 0-57, numbered in code order. Every other code shares bin 58.
+    """
+    lut = np.full(256, 58, np.uint8)
+    next_bin = 0
+    for code in range(256):
+        bits = [code >> i & 1 for i in range(8)]
+        if sum(bits[i] != bits[(i + 1) % 8] for i in range(8)) <= 2:
+            lut[code] = next_bin
+            next_bin += 1
+    assert next_bin == 58
+    return lut
 
 
-# https://www.youtube.com/watch?v=wpAwdsubl1w
-
-# The neighbors are arranged in clockwise order
-# To know why we have 59 bins.
-# First we have 58 bins for the uniform patterns, and then we have 1 bin for all the non-uniform patterns.
-# The uniform patterns are the ones that have at most 2 transitions from 0 to 1 or from 1 to 0 in the circular binary pattern.
-# To count the number of uniform patterns:
-# 2 special cases: 1. All neighbors are 0, 2. All neighbors are 1
-# The others will be first choosing the number of 1s in the pattern, which can be from 1 to 7 (7 cases)
-# Then for each case, we can arrange the 1s in a circular pattern, which can be done in 8 ways (8 cases)
-# So we have 2 + 7 * 8 = 58 uniform patterns
-# A special bin is reserved for all the non-uniform patterns, which is the 59th bin.
-
-# How does the neighbors get their values?
-# if they are greater than or equal to the center pixel, they get a value of 1, otherwise they get a value of 0.
+LUT = _uniform_lbp_lut()
 
 
 def lbp(g):
-    """Compute the original four-cell, 59-bin uniform LBP histograms."""
+    """Compute the original four-cell, 59-bin uniform LBP histograms.
+
+    Each pixel's code has bit i set when neighbour i (clockwise from the top-left) is at least
+    as bright as the pixel. Codes are binned by LUT and histogrammed per image quadrant; each
+    histogram is normalised to sum to 1.
+    """
     center = g[1:-1, 1:-1]
     bits = []
     for dy, dx in [
@@ -142,10 +168,10 @@ def lbp(g):
     out = []
     for rows in np.array_split(np.arange(labels.shape[0]), 2):
         for cols in np.array_split(np.arange(labels.shape[1]), 2):
-            h = np.bincount(labels[np.ix_(rows, cols)].ravel(), minlength=59).astype(
-                np.float32
-            )
-            out.extend(h / max(h.sum(), 1))
+            histogram = np.bincount(
+                labels[np.ix_(rows, cols)].ravel(), minlength=59
+            ).astype(np.float32)
+            out.extend(histogram / max(histogram.sum(), 1))
     return np.array(out, np.float32)
 
 
@@ -156,15 +182,27 @@ def texture(im):
 
 
 def hue(im):
-    """Return the 192-dimensional circular hue block H."""
+    """Return the 192-dimensional circular hue block H.
+
+    Hue is an angle (0 and 0.98 of a turn are nearly the same colour), so it is encoded as
+    (s cos, s sin) of the angle, weighted by saturation s, plus s itself.
+    """
     hsv = cv2.cvtColor(im, cv2.COLOR_BGR2HSV).astype(np.float32)
     h = hsv[..., 0] / 180.0
     s = hsv[..., 1] / 255.0
-
-    # Remember, the hue is a circular value so h = 0 and h = 0.98 is almost the same color although |h1 - h2| = 0.98.
     planes = [s * np.cos(2 * np.pi * h), s * np.sin(2 * np.pi * h), s]
     return np.concatenate(
         [cv2.resize(m, (8, 8), interpolation=cv2.INTER_AREA).ravel() for m in planes]
+    )
+
+
+def yuv_hog(im):
+    """Return the 3,528-dimensional block U: HOG of the U and V channels of YUV."""
+    return np.concatenate(
+        [
+            HOG.compute(channel).ravel()
+            for channel in cv2.split(cv2.cvtColor(im, cv2.COLOR_BGR2YUV))[1:]
+        ]
     )
 
 
@@ -175,19 +213,12 @@ def stack(blocks, names):
     )
 
 
-# T1 uses E2 = M0 + M1 + M4 + M2, plus the A/B/L specialist.
-# U is required by M4; preserve the YUV-channel HOG calculation exactly.
 BLOCKS = {
     "C": chroma,
     "A": lambda im: inner(im, 0.20, "std"),
     "B": lambda im: inner(im, 0.25, "ln"),
     "L": texture,
-    "U": lambda im: np.concatenate(
-        [
-            HOG.compute(channel).ravel()
-            for channel in cv2.split(cv2.cvtColor(im, cv2.COLOR_BGR2YUV))[1:]
-        ]
-    ),
+    "U": yuv_hog,
     "H": hue,
 }
 DIMS = {"C": 128, "A": 1764, "B": 1764, "L": 236, "U": 3528, "H": 192}
