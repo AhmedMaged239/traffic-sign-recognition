@@ -55,11 +55,10 @@ def load_scores(paths):
     return merged, labels, fold_of, seed
 
 
-def calibrator(balanced=True):
-    """A fresh member calibrator, configured as in inference.Member.fit_blocks."""
-    return LogisticRegression(
-        C=1.0, max_iter=2000, class_weight="balanced" if balanced else None
-    )
+def calibrator():
+    """A fresh member calibrator, configured as in inference.Member.fit_blocks (balanced, as
+    train.py fits it)."""
+    return LogisticRegression(C=1.0, max_iter=2000, class_weight="balanced")
 
 
 def member_probabilities(scores, labels, fold_of, extra=None, use_extra=False):

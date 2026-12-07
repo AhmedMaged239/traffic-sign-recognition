@@ -61,17 +61,22 @@ Evaluates `model.zip` performance (Accuracy, Macro/Weighted F1, Confusion Matrix
 - **`features.py`**: Shared image preprocessing (48×48 resize, local contrast normalization) and feature extractors (HOG blocks, color channels, LBP).
 - **`inference.py`**: Model architecture definition, probability calibration, artifact loading from `model.zip`, and prediction pipeline.
 - **`augment.py`**: Training-time corruption/jitter copies (imported by `train.py` only).
+- **`tta.py`**: Test-time views, used only by `train.py --k-fold --save-oof` for offline analysis (never by `predict.py`).
 - **`digit_model/`**: Digit evidence for 20 vs 30 km/h: an SVM on the tens-digit crop (block D) and font-template matching (block N, fonts in `external/digits/raw/fonts/`), combined by a logistic arbiter fitted on calibration tracks (`evidence.py`).
-- **`tools/`**: Offline analysis of saved CV outputs (`oof_report.py`, `calib_report.py`, `member_experiment.py`).
+- **`tools/`**: Offline analysis of saved CV outputs (`oof_report.py`, `calib_report.py`, `member_experiment.py`, `error_breakdown.py`).
+- **`test/`**: Grader dry run (`run_grader.sh` / `run_grader.bat`), sample images and the CSV checker.
 
 ---
 
-## 4. Notebooks (Research & Prototyping)
+## 4. Documents and Notebooks
 
-- **`lbp.ipynb`**: Local Binary Pattern experiments and parameter tuning.
-- **`nomalization.ipynb`**: Contrast enhancement and color space preprocessing tests.
-- **`pattern.ipynb`**: Visual inspection of extracted feature maps.
-- **`hugging_test.ipynb`**: Experimental deep learning / Vision Transformer tests.
+- **`docs/report.md`**: Final write-up of the model and its evaluation.
+- **`docs/plan.md`**: Log of the robustness experiments (kept and rejected, with numbers).
+- **`notebooks/`** (research and prototyping; not used by the pipeline):
+  - **`lbp.ipynb`**: Local Binary Pattern experiments and parameter tuning.
+  - **`nomalization.ipynb`**: Contrast enhancement and color space preprocessing tests.
+  - **`pattern.ipynb`**: Visual inspection of extracted feature maps.
+  - **`hugging_test.ipynb`**: Experimental deep learning / Vision Transformer tests.
 
 ---
 

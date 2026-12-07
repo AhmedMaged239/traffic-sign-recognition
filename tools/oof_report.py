@@ -19,9 +19,9 @@ from inference import specialist_blend
 GEOMETRIC = ("zoom_in", "zoom_out", "rot_pos", "rot_neg")
 
 
-def ensemble(member_probabilities, specialist_weight=0.3, weights=None):
+def ensemble(member_probabilities, specialist_weight=0.3):
     """The T1 graph on per-member probabilities shaped (5 members, rows, 5 classes)."""
-    base = np.average(member_probabilities[:4], axis=0, weights=weights)
+    base = np.average(member_probabilities[:4], axis=0)
     return specialist_blend(base, member_probabilities[4], specialist_weight)
 
 
