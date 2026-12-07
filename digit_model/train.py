@@ -122,6 +122,7 @@ def training_rows(D, labels, groups, fit, augmented, external, in_sample=True):
 
 
 def report(probabilities, labels, title):
+    """Print the 2/3/other confusion matrix and the forced 20-vs-30 errors per class."""
     truth = digit_labels(labels)
     print(
         f"\n{title}\nDigit confusion (rows = true 2 / 3 / other):\n",
@@ -140,7 +141,7 @@ def report(probabilities, labels, title):
     return wrong
 
 
-def main(argv=None):
+def _build_parser():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--data-dir", type=Path, default=ROOT / "Training Set")
     parser.add_argument("--k-fold", type=int, default=5)
@@ -178,6 +179,11 @@ def main(argv=None):
         "from the fit-track model (for calibration rows) and from the "
         "refitted model (for validation rows), plus block N",
     )
+    return parser
+
+
+def main(argv=None):
+    parser = _build_parser()
     args = parser.parse_args(argv)
     names = [] if args.sources == "none" else args.sources.split(",")
     if args.no_in_sample and not names:
@@ -198,6 +204,7 @@ def main(argv=None):
         probabilities = np.zeros((len(labels), 3))
         for fold, train, valid in track_folds(labels, groups, args.k_fold, args.seed):
             started = time.time()
+            # The same fit/calibration split as train.fit_members (seed 17).
             fit, calibration = group_holdout(
                 labels[train], groups[train], fraction=0.2, seed=17
             )
@@ -210,7 +217,7 @@ def main(argv=None):
             X, y = training_rows(
                 D, labels, groups, fit, augmented, external, not args.no_in_sample
             )
-            again = (
+            refit_rows = (
                 training_rows(
                     D, labels, groups, train, augmented, external, not args.no_in_sample
                 )
@@ -218,7 +225,7 @@ def main(argv=None):
                 else (None, None)
             )
             model = DigitModel(args.kind, args.components).fit(
-                X, y, D[calibration], digit_labels(labels[calibration]), *again
+                X, y, D[calibration], digit_labels(labels[calibration]), *refit_rows
             )
             probabilities[valid] = model.predict_proba(D[valid])
             fold_of[valid] = fold

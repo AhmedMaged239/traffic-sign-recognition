@@ -1,5 +1,15 @@
 """Train T1 with track-disjoint validation and calibration."""
 
+# (The docstring above is also the --help description, so the details live here.)
+#
+#   .venv/bin/python train.py --output-zip model.zip --cache-dir .cache   # final model
+#   .venv/bin/python train.py --k-fold 5 --seed 42 --cache-dir .cache     # evaluation only
+#
+# Without --k-fold, one track-disjoint holdout is reported, then the final model is fitted
+# on every track and saved. With --k-fold, the pooled out-of-fold scores are reported (the
+# primary metric) and a model is saved only if --output-zip is given. Inside every fit, the
+# members' calibration tracks are held out the same way (inference.group_holdout).
+
 from __future__ import annotations
 
 import argparse
@@ -45,6 +55,7 @@ ROOT = Path(__file__).resolve().parent
 
 
 def pixel_hash(image):
+    """SHA-256 of an image's shape and pixels (detects duplicates and train/test overlap)."""
     return hashlib.sha256(str(image.shape).encode() + image.tobytes()).hexdigest()
 
 
@@ -83,6 +94,7 @@ def load_dataset(directory, require_tracks=True):
 
 
 def slice_blocks(blocks, indices):
+    """The rows `indices` of every feature block."""
     return {name: values[indices] for name, values in blocks.items()}
 
 
@@ -96,6 +108,7 @@ def digest(*parts):
 
 
 def source_bytes(*names):
+    """Contents of repository files, for cache keys that change when the code does."""
     return b"".join((ROOT / name).read_bytes() for name in names)
 
 
@@ -265,6 +278,8 @@ def fit_t1_ensemble(
     refit=False,
     digit=None,
 ):
+    """Fit and assemble the full model (members, then optional digit evidence) on one
+    fit/calibration split of `groups`, recording which tracks were used for what."""
     members, fit, calibration = fit_members(
         blocks, labels, groups, augmented, balanced_calibration, refit=refit
     )
@@ -283,6 +298,7 @@ def fit_t1_ensemble(
 
 
 def evaluate_predictions(predictions, labels, title):
+    """Print accuracy, macro/weighted F1, the per-class report and the confusion matrix."""
     metrics = {
         "accuracy": float(accuracy_score(labels, predictions)),
         "macro_f1": float(
@@ -326,6 +342,13 @@ def track_folds(labels, groups, k, seed):
             np.flatnonzero(np.isin(groups, unique[train_groups])),
             np.flatnonzero(np.isin(groups, unique[valid_groups])),
         )
+
+
+def _save_npz(path, description, **arrays):
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    np.savez_compressed(path, **arrays)
+    print(f"Saved {description} to {path}", flush=True)
 
 
 def run_k_fold_cv(
@@ -403,10 +426,9 @@ def run_k_fold_cv(
                 predictions[valid], labels[valid], f"Track-disjoint fold {fold}"
             )
     if save_oof is not None:
-        save_oof = Path(save_oof)
-        save_oof.parent.mkdir(parents=True, exist_ok=True)
-        np.savez_compressed(
+        _save_npz(
             save_oof,
+            "member OOF probabilities",
             probabilities=probabilities,
             labels=labels,
             groups=groups,
@@ -416,12 +438,10 @@ def run_k_fold_cv(
             seed=seed,
             names=np.asarray([] if names is None else names),
         )
-        print(f"Saved member OOF probabilities to {save_oof}", flush=True)
     if save_scores is not None:
-        save_scores = Path(save_scores)
-        save_scores.parent.mkdir(parents=True, exist_ok=True)
-        np.savez_compressed(
+        _save_npz(
             save_scores,
+            "member SVM scores",
             labels=labels,
             groups=groups,
             fold=fold_of,
@@ -429,7 +449,6 @@ def run_k_fold_cv(
             members=np.asarray(member_ids),
             **scores,
         )
-        print(f"Saved member SVM scores to {save_scores}", flush=True)
     if not complete:
         for m, model_id in enumerate(member_ids):
             evaluate_predictions(
@@ -444,6 +463,7 @@ def run_k_fold_cv(
 
 
 def package_model(model, output_zip):
+    """Write model.zip: the joblib payload plus its SHA-256 (the layout load_model expects)."""
     payload = {
         "format_version": 1,
         "sklearn_version": sklearn.__version__,
@@ -462,7 +482,7 @@ def package_model(model, output_zip):
     )
 
 
-def main(argv=None):
+def _build_parser():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--data-dir", type=Path, default=ROOT / "Training Set")
     parser.add_argument(
@@ -555,8 +575,151 @@ def main(argv=None):
         help="With --k-fold: comma-separated subset of members to fit "
         "(evaluation only, no ensemble and no final fit)",
     )
+    return parser
+
+
+def _load_copies(cache_dir, name, data_key, images, labels, groups, seed, shrunk):
+    """One set of augmented copies (feature blocks of NEEDED_BLOCKS), cached per seed."""
+
+    def build_copies():
+        built = build_augmented(
+            images, labels, groups, NEEDED_BLOCKS, seed=seed, shrunk=shrunk
+        )
+        return {**built.blocks, "_labels": built.labels, "_groups": built.groups}
+
+    copies = dict(
+        cached_arrays(
+            cache_dir,
+            name,
+            digest(data_key, source_bytes("augment.py"), seed),
+            build_copies,
+        )
+    )
+    copy_labels, copy_groups = (
+        np.asarray(copies.pop(k)) for k in ("_labels", "_groups")
+    )
+    return Augmented(copies, np.arange(len(copy_labels)), copy_labels, copy_groups)
+
+
+def _load_augmented(args, images, labels, groups, data_key):
+    """All augmented copies requested by the command line, merged into one view."""
+    started = time.time()
+
+    def load(name, shrunk, seed=args.aug_seed):
+        return _load_copies(
+            args.cache_dir, name, data_key, images, labels, groups, seed, shrunk
+        )
+
+    augmented = load("aug", False)
+    if args.shrunk_copies:
+        augmented = merge(augmented, load("shrunk", True))
+    if args.extra_aug_seed is not None:  # a second, different set of copies
+        augmented = merge(augmented, load("aug", False, args.extra_aug_seed))
+    seeds = [args.aug_seed] + (
+        [] if args.extra_aug_seed is None else [args.extra_aug_seed]
+    )
+    print(
+        f"Built {len(augmented.rows)} augmented copies (seeds {seeds}) in "
+        f"{time.time() - started:.0f}s",
+        flush=True,
+    )
+    return augmented
+
+
+def _load_views(cache_dir, images, data_key):
+    """Feature blocks of every image under each test-time view in tta.VIEWS."""
+    return {
+        name: cached_arrays(
+            cache_dir,
+            f"view_{name}",
+            digest(data_key, source_bytes("tta.py")),
+            lambda view=view: image_blocks([view(im) for im in images], NEEDED_BLOCKS),
+        )
+        for name, view in tta.VIEWS.items()
+    }
+
+
+def _load_digit(args, images, labels, groups, hashes, blocks):
+    """Blocks D and N added to `blocks`, and the DigitConfig for fit_digit."""
+    from digit_model.train import load_digit_blocks, load_external, load_ncc_block
+
+    D, digit_augmented = load_digit_blocks(
+        images, labels, groups, hashes, args.cache_dir
+    )
+    N, templates = load_ncc_block(images, hashes, args.cache_dir)
+    blocks = {**blocks, "D": D, "N": N}
+    names = [] if args.digit_sources == "none" else args.digit_sources.split(",")
+    digit = DigitConfig(
+        args.digit, templates, digit_augmented, load_external(names, args.cache_dir)
+    )
+    return blocks, digit
+
+
+def _report_holdout(
+    blocks, labels, groups, val_split, augmented, balanced, refit, digit
+):
+    """Fit on a track-disjoint training split and report it and the held-out tracks."""
+    train, valid = group_holdout(labels, groups, val_split)
+    holdout_augmented = select(augmented, set(groups[train]))
+    check_track_disjoint(holdout_augmented, groups[valid], "holdout validation")
+    holdout_digit = (
+        None
+        if digit is None
+        else digit._replace(augmented=select(digit.augmented, set(groups[train])))
+    )
+    model = fit_t1_ensemble(
+        slice_blocks(blocks, train),
+        labels[train],
+        groups[train],
+        holdout_augmented,
+        balanced,
+        refit,
+        holdout_digit,
+    )
+    fit = train[np.isin(groups[train], model.fit_groups_)]
+    evaluate_predictions(
+        model.predict_blocks(slice_blocks(blocks, fit)),
+        labels[fit],
+        "Fitting-track performance",
+    )
+    evaluate_predictions(
+        model.predict_blocks(slice_blocks(blocks, valid)),
+        labels[valid],
+        "Track-disjoint validation",
+    )
+
+
+def _fit_and_package(
+    blocks, labels, groups, hashes, augmented, balanced, refit, digit, args
+):
+    """Fit the final model on every track, save it and check that the saved copy reloads to
+    the same probabilities."""
+    output_zip = args.output_zip or MODEL_PATH
+    model = fit_t1_ensemble(blocks, labels, groups, augmented, balanced, refit, digit)
+    model.training_hashes_ = sorted(set(hashes))
+    if args.show_train_error:
+        evaluate_predictions(
+            model.predict_blocks(blocks),
+            labels,
+            "All development data (includes calibration; NOT a test)",
+        )
+    package_model(model, output_zip)
+    restored = load_model(output_zip)
+    sample = slice_blocks(blocks, np.arange(min(64, len(labels))))
+    np.testing.assert_allclose(
+        model.predict_proba_blocks(sample),
+        restored.predict_proba_blocks(sample),
+        atol=1e-12,
+        rtol=0,
+    )
+
+
+def main(argv=None):
+    parser = _build_parser()
     args = parser.parse_args(argv)
     member_ids = args.members.split(",") if args.members else None
+    # --no-augment also restores the original T1's holdout calibration and drops the digit
+    # evidence, unless --calibration / --digit say otherwise.
     refit = (args.calibration or ("holdout" if args.no_augment else "refit")) == "refit"
     args.digit = args.digit or ("none" if args.no_augment else "arbiter")
     if args.extra_aug_seed is not None and args.extra_aug_seed == args.aug_seed:
@@ -584,84 +747,13 @@ def main(argv=None):
         )
         augmented = None
         if not args.no_augment:
-            started = time.time()
-
-            def load_copies(name, shrunk, seed=args.aug_seed):
-                def build_copies():
-                    built = build_augmented(
-                        images, labels, groups, NEEDED_BLOCKS, seed=seed, shrunk=shrunk
-                    )
-                    return {
-                        **built.blocks,
-                        "_labels": built.labels,
-                        "_groups": built.groups,
-                    }
-
-                copies = dict(
-                    cached_arrays(
-                        args.cache_dir,
-                        name,
-                        digest(data_key, source_bytes("augment.py"), seed),
-                        build_copies,
-                    )
-                )
-                copy_labels, copy_groups = (
-                    np.asarray(copies.pop(k)) for k in ("_labels", "_groups")
-                )
-                return Augmented(
-                    copies, np.arange(len(copy_labels)), copy_labels, copy_groups
-                )
-
-            augmented = load_copies("aug", False)
-            if args.shrunk_copies:
-                augmented = merge(augmented, load_copies("shrunk", True))
-            if args.extra_aug_seed is not None:  # a second, different set of copies
-                augmented = merge(
-                    augmented, load_copies("aug", False, args.extra_aug_seed)
-                )
-            seeds = [args.aug_seed] + (
-                [] if args.extra_aug_seed is None else [args.extra_aug_seed]
-            )
-            print(
-                f"Built {len(augmented.rows)} augmented copies (seeds {seeds}) in "
-                f"{time.time() - started:.0f}s",
-                flush=True,
-            )
+            augmented = _load_augmented(args, images, labels, groups, data_key)
         views = None
         if args.k_fold and args.save_oof is not None:
-            views = {
-                name: cached_arrays(
-                    args.cache_dir,
-                    f"view_{name}",
-                    digest(data_key, source_bytes("tta.py")),
-                    lambda view=view: image_blocks(
-                        [view(im) for im in images], NEEDED_BLOCKS
-                    ),
-                )
-                for name, view in tta.VIEWS.items()
-            }
+            views = _load_views(args.cache_dir, images, data_key)
         digit = None
         if args.digit != "none":
-            from digit_model.train import (
-                load_digit_blocks,
-                load_external,
-                load_ncc_block,
-            )
-
-            D, digit_augmented = load_digit_blocks(
-                images, labels, groups, hashes, args.cache_dir
-            )
-            N, templates = load_ncc_block(images, hashes, args.cache_dir)
-            blocks = {**blocks, "D": D, "N": N}
-            names = (
-                [] if args.digit_sources == "none" else args.digit_sources.split(",")
-            )
-            digit = DigitConfig(
-                args.digit,
-                templates,
-                digit_augmented,
-                load_external(names, args.cache_dir),
-            )
+            blocks, digit = _load_digit(args, images, labels, groups, hashes, blocks)
         images = None  # free the decoded images; only feature blocks are needed now
         balanced = not args.no_augment
         if args.k_fold:
@@ -688,55 +780,18 @@ def main(argv=None):
                 )
                 return 0
         else:
-            train, valid = group_holdout(labels, groups, args.val_split)
-            holdout_augmented = select(augmented, set(groups[train]))
-            check_track_disjoint(holdout_augmented, groups[valid], "holdout validation")
-            holdout_digit = (
-                None
-                if digit is None
-                else digit._replace(
-                    augmented=select(digit.augmented, set(groups[train]))
-                )
-            )
-            model = fit_t1_ensemble(
-                slice_blocks(blocks, train),
-                labels[train],
-                groups[train],
-                holdout_augmented,
+            _report_holdout(
+                blocks,
+                labels,
+                groups,
+                args.val_split,
+                augmented,
                 balanced,
                 refit,
-                holdout_digit,
+                digit,
             )
-            fit = train[np.isin(groups[train], model.fit_groups_)]
-            evaluate_predictions(
-                model.predict_blocks(slice_blocks(blocks, fit)),
-                labels[fit],
-                "Fitting-track performance",
-            )
-            evaluate_predictions(
-                model.predict_blocks(slice_blocks(blocks, valid)),
-                labels[valid],
-                "Track-disjoint validation",
-            )
-        output_zip = args.output_zip or MODEL_PATH
-        model = fit_t1_ensemble(
-            blocks, labels, groups, augmented, balanced, refit, digit
-        )
-        model.training_hashes_ = sorted(set(hashes))
-        if args.show_train_error:
-            evaluate_predictions(
-                model.predict_blocks(blocks),
-                labels,
-                "All development data (includes calibration; NOT a test)",
-            )
-        package_model(model, output_zip)
-        restored = load_model(output_zip)
-        sample = slice_blocks(blocks, np.arange(min(64, len(labels))))
-        np.testing.assert_allclose(
-            model.predict_proba_blocks(sample),
-            restored.predict_proba_blocks(sample),
-            atol=1e-12,
-            rtol=0,
+        _fit_and_package(
+            blocks, labels, groups, hashes, augmented, balanced, refit, digit, args
         )
     return 0
 
