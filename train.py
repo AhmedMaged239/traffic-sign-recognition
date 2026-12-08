@@ -385,8 +385,8 @@ def run_k_fold_cv(blocks, labels, groups, k, seed=42, augmented=None,
     return evaluate_predictions(predictions, labels, f"Pooled track-disjoint OOF (seed {seed})")
 
 
-def package_model(model, output_zip):
-    compact_model(model)
+def package_model(model, output_zip, sv_dtype="float32"):
+    compact_model(model, sv_dtype)
     payload = {"format_version": 1,
                "sklearn_version": sklearn.__version__, "model": model}
     stream = io.BytesIO()
@@ -477,6 +477,10 @@ def main(argv=None):
                              "training matrix, so memory grows with it")
     parser.add_argument("--svm-cache-mb", type=int, default=None,
                         help="libsvm kernel cache per fit in MB (speed only; default 128)")
+    parser.add_argument("--sv-dtype", choices=("float32", "float16"), default="float32",
+                        help="Support-vector storage in model.zip: float32 is lossless, "
+                             "float16 rounds them (smaller file; check with "
+                             "tools/compare_models.py)")
     parser.add_argument("--prepare-only", action="store_true",
                         help="Build the --cache-dir feature caches and exit")
     args = parser.parse_args(argv)
@@ -604,7 +608,7 @@ def main(argv=None):
         if args.show_train_error:
             evaluate_predictions(model.predict_blocks(
                 blocks), labels, "All development data (includes calibration; NOT a test)")
-        package_model(model, output_zip)
+        package_model(model, output_zip, args.sv_dtype)
         restored = load_model(output_zip)
         sample = slice_blocks(blocks, np.arange(min(64, len(labels))))
         np.testing.assert_allclose(model.predict_proba_blocks(

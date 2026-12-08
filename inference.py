@@ -259,14 +259,18 @@ def fitted_svcs(model):
     return [p[-1] for p in pipelines]
 
 
-def compact_model(model):
-    """Store support vectors as float32 (about 40% smaller model.zip). Prediction goes through
+SV_DTYPES = {"float32": np.float32, "float16": np.float16}
+
+
+def compact_model(model, dtype="float32"):
+    """Store support vectors as float32 (lossless: libsvm's values are float32-exact; about 12%
+    smaller model.zip) or float16 (lossy rounding; roughly halves them). Prediction goes through
     svm_decision_function, which converts them back to float64, so libsvm's own
     decision_function (which needs float64) must not be used on a compacted model."""
     for svc in fitted_svcs(model):
         if svc.kernel != "rbf" or svc.decision_function_shape != "ovr" or len(svc.classes_) < 3:
             raise ValueError("compact_model needs multiclass RBF SVCs (svm_decision_function)")
-        svc.support_vectors_ = np.ascontiguousarray(svc.support_vectors_, dtype=np.float32)
+        svc.support_vectors_ = np.ascontiguousarray(svc.support_vectors_, dtype=SV_DTYPES[dtype])
     return model
 
 
@@ -293,7 +297,8 @@ def load_model(model_path=MODEL_PATH):
             or [m.model_id for m in ensemble.base.members] != list(SPECS)[:4]
             or ensemble.specialist.model_id != "SP"):
         raise ValueError("Unexpected T1 ensemble")
-    if any(svc.support_vectors_.dtype not in (np.float32, np.float64) for svc in fitted_svcs(model)):
+    if any(svc.support_vectors_.dtype not in (np.float16, np.float32, np.float64)
+           for svc in fitted_svcs(model)):
         raise ValueError("Unexpected support vector dtype")
     return model
 
