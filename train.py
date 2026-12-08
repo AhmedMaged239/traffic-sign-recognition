@@ -296,6 +296,9 @@ def stress_outputs(model, members, images, indices, labels, prefix):
     return out
 
 
+FOLD_FLOAT16 = {"on": False}
+
+
 def run_k_fold_cv(blocks, labels, groups, k, seed=42, augmented=None,
                   balanced_calibration=True, member_ids=None, views=None, save_oof=None,
                   names=None, refit=False, save_scores=None, digit=None, only_fold=None,
@@ -362,6 +365,29 @@ def run_k_fold_cv(blocks, labels, groups, k, seed=42, augmented=None,
             fold_out.parent.mkdir(parents=True, exist_ok=True)
             np.savez_compressed(fold_out, **out)
             print(f"Saved fold {fold} outputs to {fold_out}", flush=True)
+            if complete and FOLD_FLOAT16["on"]:
+                # Same fitted fold model, re-scored with float16 support vectors (as
+                # --sv-dtype float16 would ship it), saved next to the float32 outputs.
+                compact_model(model, "float16")
+                out16 = {key: value for key, value in out.items()
+                         if not key.startswith(("stress/", "external/"))}
+                out16["member_probs"] = np.stack([members[model_id].predict_proba_blocks(
+                    slice_blocks(blocks, valid)) for model_id in member_ids]).astype(np.float32)
+                out16["pred"] = model.predict_blocks(slice_blocks(blocks, valid))
+                out16["train_pred"] = model.predict_blocks(slice_blocks(blocks, train))
+                if stress_images is not None:
+                    out16.update(stress_outputs(model, members, stress_images, valid, labels,
+                                                "stress"))
+                if external is not None:
+                    out16.update(stress_outputs(model, members, ext_images,
+                                                np.arange(len(ext_labels)), ext_labels,
+                                                "external"))
+                path16 = fold_out.parent / "float16" / fold_out.name
+                path16.parent.mkdir(parents=True, exist_ok=True)
+                np.savez_compressed(path16, **out16)
+                changed = int((out16["pred"] != out["pred"]).sum())
+                print(f"Saved float16 fold {fold} outputs to {path16} "
+                      f"({changed} validation labels changed)", flush=True)
             return None
     if save_oof is not None:
         save_oof = Path(save_oof)
@@ -481,6 +507,9 @@ def main(argv=None):
                         help="Support-vector storage in model.zip: float32 is lossless, "
                              "float16 rounds them (smaller file; check with "
                              "tools/compare_models.py)")
+    parser.add_argument("--fold-float16", action="store_true",
+                        help="With --fold-out: also score the same fold model with float16 "
+                             "support vectors, saved under float16/ next to --fold-out")
     parser.add_argument("--prepare-only", action="store_true",
                         help="Build the --cache-dir feature caches and exit")
     args = parser.parse_args(argv)
@@ -490,6 +519,7 @@ def main(argv=None):
     if (args.stress or args.external_zips) and args.fold is None:
         parser.error("--stress and --external-zips need --fold")
     JOBS["n"] = max(1, args.jobs)
+    FOLD_FLOAT16["on"] = args.fold_float16
     if args.svm_cache_mb is not None:
         Member.CACHE_MB = args.svm_cache_mb
     if args.member_c is not None:
