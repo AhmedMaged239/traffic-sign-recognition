@@ -1,11 +1,12 @@
-"""Training-time augmentation (never used by predict.py).
+"""Training-time augmentation (imported by train.py only, never by predict.py).
 
-Two kinds of copies are made from each training image:
-  * corruption copies imitating the Training Set's own corruptions
-    (occluders, glare, haze, warps, pixelation, specks, dark/blur);
-  * jitter copies with small rotation/scale/shift, brightness/contrast and blur.
-Class 0 (20 km/h, only 7 tracks) gets the most copies. Every copy remembers its source
-image so callers can restrict augmentation to the rows a model is actually fit on.
+Each training image gets two kinds of copies:
+  * corruption copies that imitate the Training Set's own corruptions
+    (occluders, glare, haze, warps, pixelation, specks, dark/blur), see `corrupt`;
+  * jitter copies: `broad` (wide geometric/photometric change plus capture artefacts) for
+    classes 1-4, and the milder `jitter` for class 0 (20 km/h), see `jitter_copy`.
+Class 0 (only 7 tracks) gets the most copies. Every copy remembers its source track, so a
+track and all of its copies always land on the same side of every split (`select`).
 """
 
 from __future__ import annotations
@@ -17,13 +18,19 @@ import numpy as np
 
 from inference import image_blocks
 
-CORRUPT_COPIES = {0: 6, 1: 2, 2: 2, 3: 2, 4: 2}
+CORRUPT_COPIES = {0: 6, 1: 2, 2: 2, 3: 2, 4: 2}  # per source image, by class
 JITTER_COPIES = {0: 10, 1: 2, 2: 2, 3: 2, 4: 2}
-# Optional extra copies shrunk to distant-sign size, where most validation errors are.
-SHRINK_COPIES = {0: 6, 1: 2, 2: 1, 3: 1, 4: 1}
+MILD_JITTER_CLASSES = (0,)  # classes whose jitter copies use `jitter` instead of `broad`
+
+
+# Each corruption below takes a BGR image `im` (h x w) and a numpy Generator `rng`, and
+# returns a new uint8 BGR image of the same size. Sizes are relative to min(h, w), so the
+# effect looks the same on small and large signs.
 
 
 def _poly(rng, h, w, n_min=3, n_max=6, scale=0.5):
+    """Random star-shaped polygon: n_min-n_max vertices around a random centre, radii up to
+    `scale` x the short side. Returned as int32 (n, 2) points for cv2."""
     cx, cy = rng.uniform(0.1, 0.9) * w, rng.uniform(0.1, 0.9) * h
     n = rng.integers(n_min, n_max + 1)
     ang = np.sort(rng.uniform(0, 2 * np.pi, n))
@@ -32,6 +39,7 @@ def _poly(rng, h, w, n_min=3, n_max=6, scale=0.5):
 
 
 def occlude(im, rng):
+    """1-3 dark occluders: filled polygons, or (30%) thick scribble strokes."""
     out = im.copy()
     h, w = im.shape[:2]
     for _ in range(rng.integers(1, 4)):
@@ -45,6 +53,7 @@ def occlude(im, rng):
 
 
 def glare(im, rng):
+    """1-5 soft white ellipses blended over the image (sun glare / reflections)."""
     h, w = im.shape[:2]
     layer = np.zeros((h, w), np.float32)
     for _ in range(rng.integers(1, 6)):
@@ -56,6 +65,8 @@ def glare(im, rng):
 
 
 def haze(im, rng):
+    """Blend towards a light grey tone (fog), uniformly or (50%) as a left-right or top-bottom
+    gradient."""
     h, w = im.shape[:2]
     a = rng.uniform(0.2, 0.65)
     if rng.random() < 0.5:  # spatially varying veil
@@ -66,6 +77,7 @@ def haze(im, rng):
 
 
 def warp(im, rng):
+    """Smooth random elastic distortion (blurred noise displacement, 3-8% of the size)."""
     h, w = im.shape[:2]
     gx, gy = np.meshgrid(np.arange(w, dtype=np.float32), np.arange(h, dtype=np.float32))
     k = max(3, int(0.25 * min(h, w)) | 1)
@@ -78,6 +90,7 @@ def warp(im, rng):
 
 
 def pixelate(im, rng):
+    """Downscale to 25-60% and blow back up with nearest-neighbour (blocky pixels)."""
     h, w = im.shape[:2]
     f = rng.uniform(0.25, 0.6)
     small = cv2.resize(im, (max(4, int(w * f)), max(4, int(h * f))), interpolation=cv2.INTER_AREA)
@@ -85,6 +98,7 @@ def pixelate(im, rng):
 
 
 def specks(im, rng):
+    """5-39 small bright ellipses (snow / dirt specks)."""
     out = im.copy()
     h, w = im.shape[:2]
     for _ in range(rng.integers(5, 40)):
@@ -97,10 +111,12 @@ def specks(im, rng):
 
 
 def dark_blur(im, rng):
+    """Gaussian blur, after (50%) darkening to 25-70% brightness (night / motion softness)."""
     out = cv2.convertScaleAbs(im, alpha=rng.uniform(0.25, 0.7), beta=0) if rng.random() < 0.5 else im
     return cv2.GaussianBlur(out, (0, 0), rng.uniform(0.6, 1.6) * min(im.shape[:2]) / 48)
 
 
+# corrupt() picks one or two of these, with these probabilities.
 OPS = (occlude, glare, haze, warp, pixelate, specks, dark_blur)
 OP_PROBS = (0.28, 0.14, 0.14, 0.06, 0.14, 0.12, 0.12)
 
@@ -127,11 +143,10 @@ def jitter(im, rng):
 
 
 def broad(im, rng):
-    """A wider jitter (used instead of `jitter` with --broad-copies): larger rotation, zoom and
-    bounding-box shift, a photometric change, then sometimes a capture artefact (JPEG, noise,
-    blur or low resolution) and sometimes one of the Training Set's corruptions. Its ranges
-    deliberately leave out motion blur and rotations beyond 15 degrees, which the stress suite
-    keeps as held-out shifts."""
+    """A wide jitter: larger rotation, zoom and bounding-box shift, a photometric change, then
+    sometimes a capture artefact (JPEG, noise, blur or low resolution) and sometimes one of
+    the Training Set's corruptions. This is what makes the model robust to crops, noise and
+    combined corruptions."""
     h, w = im.shape[:2]
     M = cv2.getRotationMatrix2D((w / 2, h / 2), rng.uniform(-15, 15), rng.uniform(0.85, 1.15))
     M[:, 2] += rng.uniform(-0.08, 0.08, 2) * np.array([w, h])
@@ -161,24 +176,9 @@ def broad(im, rng):
     return out
 
 
-# Set by train.py --broad-copies: the jitter copies use `broad` instead of `jitter`.
-JITTER = {"fn": jitter, "skip": ()}  # "skip": classes that keep `jitter`
-
-
-def shrink(im, rng):
-    """Downscale to the size of a distant sign (25-34 px on the short side)."""
-    h, w = im.shape[:2]
-    factor = rng.uniform(25, 34) / min(h, w)
-    if factor >= 1:
-        return im
-    return cv2.resize(im, (max(1, round(w * factor)), max(1, round(h * factor))),
-                      interpolation=cv2.INTER_AREA)
-
-
-def shrunk_copy(im, rng):
-    """A distant-looking copy; corrupted four times out of five, like the Training Set."""
-    out = shrink(im, rng)
-    return corrupt(out, rng) if rng.random() < 0.8 else out
+def jitter_copy(im, label, rng):
+    """One jitter copy of an image of class `label` (see MILD_JITTER_CLASSES)."""
+    return jitter(im, rng) if label in MILD_JITTER_CLASSES else broad(im, rng)
 
 
 class Augmented(NamedTuple):
@@ -195,11 +195,11 @@ class Augmented(NamedTuple):
         return {name: self.blocks[name][rows] for name in names}
 
 
-def build_augmented(images, labels, groups, needed, seed=0, chunk=512, shrunk=False):
-    """Return an `Augmented` view of all copies of `images`, or None if no copies are made.
-    Every copy inherits its source image's label and track group. `shrunk=True` builds the
-    SHRINK_COPIES set instead of the corruption/jitter set (independent random stream)."""
-    rng = np.random.default_rng([seed, 1] if shrunk else seed)
+def build_augmented(images, labels, groups, needed, seed=0, chunk=512):
+    """Return an `Augmented` view of all copies of `images` (None if no copies are made).
+    Every copy inherits its source image's label and track group. Feature blocks `needed`
+    are extracted in chunks so the decoded copies never all sit in memory at once."""
+    rng = np.random.default_rng(seed)
     parts, sources = [], []
     batch, batch_src = [], []
 
@@ -211,18 +211,13 @@ def build_augmented(images, labels, groups, needed, seed=0, chunk=512, shrunk=Fa
             batch_src.clear()
 
     for i, (image, label) in enumerate(zip(images, labels)):
-        if shrunk:
-            for _ in range(SHRINK_COPIES[int(label)]):
-                batch.append(shrunk_copy(image, rng))
-                batch_src.append(i)
-        else:
-            for _ in range(CORRUPT_COPIES[int(label)]):
-                batch.append(corrupt(image, rng))
-                batch_src.append(i)
-            for _ in range(JITTER_COPIES[int(label)]):
-                fn = jitter if int(label) in JITTER["skip"] else JITTER["fn"]
-                batch.append(fn(image, rng))
-                batch_src.append(i)
+        label = int(label)
+        for _ in range(CORRUPT_COPIES[label]):
+            batch.append(corrupt(image, rng))
+            batch_src.append(i)
+        for _ in range(JITTER_COPIES[label]):
+            batch.append(jitter_copy(image, label, rng))
+            batch_src.append(i)
         if len(batch) >= chunk:
             flush()
     flush()

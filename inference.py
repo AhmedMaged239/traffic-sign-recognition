@@ -1,4 +1,17 @@
-"""T1 model, group-disjoint calibration, artifact loading and strict inference."""
+"""The T1 ensemble, track-disjoint splitting, model loading and prediction.
+
+T1 is a soft vote of four calibrated RBF-SVM members (M0, M1, M4, M2), each on its own feature
+blocks (SPECS), followed by a specialist (SP) that re-splits the 20 km/h / 30 km/h /
+no-passing probability mass. The shipped model wraps it in `DigitSplit`, which re-splits the
+20 / 30 mass once more with digit evidence (digit_model/).
+
+Prediction path (predict.py -> run_prediction): list the images -> load_model -> for each
+batch, extract the feature blocks (features.py) -> ensemble probabilities -> argmax -> CSV.
+
+model.zip pickles instances of the classes below (and of
+`digit_model.evidence.DigitEvidence`), so their names, module and stored attributes must not
+change without retraining.
+"""
 
 from __future__ import annotations
 
@@ -30,6 +43,7 @@ VALID_CLASSES = np.arange(5)
 # (1 = 2220 of 6960 images), so one bad file costs one row instead of the whole CSV.
 FALLBACK_CLASS = 1
 logger = logging.getLogger(__name__)
+# Member id -> the feature blocks it is fitted on (features.BLOCKS), in stacking order.
 SPECS = {"M0": ("C", "A", "B"), "M1": ("C", "A", "B", "L"),
          "M4": ("C", "A", "B", "U"), "M2": ("H", "A", "B"),
          "SP": ("A", "B", "L")}
@@ -61,7 +75,7 @@ def group_holdout(y, groups, fraction=0.2, seed=42):
     return train, valid
 
 
-class MemorySafeScaler(StandardScaler):
+class MemorySafeScaler(StandardScaler):  # pickled in model.zip
     """Accumulate scaling statistics without full-size float64 temporaries."""
 
     def fit(self, X, y=None, sample_weight=None):
@@ -73,6 +87,7 @@ class MemorySafeScaler(StandardScaler):
 
 
 def image_blocks(images, needed=NEEDED_BLOCKS):
+    """Feature blocks `needed` for a list of BGR images: {name: (n_images, dim) array}."""
     names = tuple(needed)
     rows = [extract_blocks(image, names) for image in images]
     if not rows:
@@ -112,6 +127,10 @@ def svm_decision_function(pipeline, X, chunk=256):
 
 
 class Member:
+    """One calibrated ensemble member: scale -> PCA -> RBF SVM on its SPECS blocks, then a
+    logistic calibrator from SVM scores to class probabilities. SP is fitted on classes 0-2
+    only."""
+
     COMPONENTS, C = 256, 10  # PCA size and SVM regularisation shared by all members
     CACHE_MB = 128  # libsvm kernel cache while fitting: speed only, never changes the solution
 
@@ -163,8 +182,8 @@ class Member:
         expected = np.arange(3 if self.model_id == "SP" else 5)
         if not np.array_equal(self.classes_, expected):
             raise ValueError("Missing classes in calibration data")
-        # Pre-refit scores of the calibration rows, for offline calibrator experiments
-        # (train.py --save-scores). Transient: train.py drops them before packaging.
+        # Pre-refit scores of the calibration rows: train.py feeds them to the digit arbiter,
+        # then drops them before packaging.
         self._calibration = (calibration_indices, scores)
         if refit:
             everything = np.sort(np.concatenate([fit_indices, calibration_indices]))
@@ -172,6 +191,7 @@ class Member:
         return self
 
     def predict_proba_blocks(self, blocks):
+        """Calibrated probabilities as (n, 5) columns 0-4 (SP leaves 3 and 4 at zero)."""
         X = stack(blocks, self.blocks)
         if hasattr(self, "calibrator"):
             probabilities = self.calibrator.predict_proba(
@@ -184,6 +204,9 @@ class Member:
 
 
 class SoftVote:
+    """Average of the members' probabilities. Also the base class of the other ensemble
+    nodes, which supply the `predict_*` methods predict.py uses."""
+
     def __init__(self, members, weights=None):
         self.members, self.weights = members, weights
         self.needed_blocks = set().union(*(member.needed_blocks for member in members))
@@ -216,6 +239,8 @@ def specialist_blend(base, specialist, weight, classes=3):
 
 
 class Specialist(SoftVote):
+    """`base` probabilities, with the 0/1/2 mass re-split by the SP member (weight 0.3)."""
+
     def __init__(self, base, specialist, weight=0.3):
         self.base, self.specialist, self.weight = base, specialist, weight
         super().__init__([base, specialist])
@@ -275,7 +300,10 @@ def compact_model(model, dtype="float32"):
 
 
 def load_model(model_path=MODEL_PATH):
-    """Load trusted joblib only. The embedded hash detects damage, not attackers."""
+    """Load model.zip and check it: exactly model.joblib + model.sha256, a matching hash,
+    format_version 1, the same scikit-learn version it was built with (the fast SVM path
+    above relies on sklearn internals), and the expected ensemble structure.
+    Load trusted files only: the hash detects damage, not attackers."""
     with zipfile.ZipFile(model_path) as archive:
         if sorted(archive.namelist()) != ["model.joblib", "model.sha256"]:
             raise ValueError("Expected model.joblib and model.sha256")
@@ -307,6 +335,7 @@ IMAGE_EXTENSIONS = {".png", ".ppm", ".jpg", ".jpeg", ".bmp", ".tif", ".tiff", ".
 
 
 def list_input_images(input_dir):
+    """Image files directly inside `input_dir` (any common extension), sorted by name."""
     input_dir = Path(input_dir)
     if not input_dir.is_dir():
         raise NotADirectoryError(input_dir)
@@ -315,6 +344,7 @@ def list_input_images(input_dir):
 
 
 def validate_predictions(predictions, count):
+    """Check there are `count` integer labels, all in 0-4."""
     values = np.asarray(predictions)
     if (values.shape != (count,) or not np.issubdtype(values.dtype, np.integer)
             or not np.isin(values, VALID_CLASSES).all()):
@@ -323,6 +353,8 @@ def validate_predictions(predictions, count):
 
 
 def predict_files(model, files, batch_size=64):
+    """Class label per file, in batches. An unreadable file is logged and gets FALLBACK_CLASS
+    instead of stopping the run."""
     if batch_size < 1:
         raise ValueError("batch_size must be positive")
     labels = np.empty(len(files), dtype=np.int64)
@@ -346,6 +378,7 @@ def predict_files(model, files, batch_size=64):
 
 
 def write_predictions(output_csv, files, labels):
+    """The grader CSV: header `file_name,class`, then one row per file (name as on disk)."""
     labels = validate_predictions(labels, len(files))
     output_csv = Path(output_csv)
     output_csv.parent.mkdir(parents=True, exist_ok=True)
@@ -357,6 +390,8 @@ def write_predictions(output_csv, files, labels):
 
 
 def run_prediction(input_dir, output_csv):
+    """predict.py's whole job: predict every image in `input_dir` into `output_csv`.
+    Returns the number of images."""
     files = list_input_images(input_dir)
     labels = predict_files(
         load_model(), files) if files else np.empty(0, dtype=np.int64)

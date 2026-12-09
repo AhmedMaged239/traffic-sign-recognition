@@ -1,7 +1,10 @@
-"""Digit model: 20 / 30 / other from the tens-digit patch of a speed-limit sign.
+"""Digit evidence for the hardest pair, 20 vs 30 km/h.
 
-Lives apart from the main T1 members because it may be trained on outside digit data
-(other GTSRB speed limits, fonts, SVHN). The main ensemble never trains on that data.
+Two extra feature blocks look only at the tens digit of a speed-limit sign:
+  * "D" (features.py): HOG of the digit patch, fed to a small digit SVM;
+  * "N" (features.py, templates.py): normalised correlation with rendered "2"/"3" font glyphs.
+evidence.py combines them with the main ensemble's own 20-vs-30 odds (the "arbiter"), and
+inference.DigitSplit applies the result at prediction time.
 """
 
 from functools import partial

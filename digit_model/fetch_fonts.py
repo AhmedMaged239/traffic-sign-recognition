@@ -12,7 +12,7 @@ from __future__ import annotations
 import hashlib
 import urllib.request
 
-from digit_model.train import FONT_DIR
+from digit_model.templates import FONT_DIR
 
 BASE = "https://github.com/google/fonts/raw/main/ofl"
 FONTS = {

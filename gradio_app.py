@@ -1,23 +1,28 @@
-"""Gradio interface for traffic sign prediction using the T1 ensemble."""
+"""Web demo: upload a traffic-sign image and see the model's class probabilities.
+
+    pip install gradio && python gradio_app.py
+
+Not used by training or by predict.py (and gradio is not in req.txt).
+"""
 
 from __future__ import annotations
-from inference import load_model
-from features import to_bgr
-from PIL import Image
-import numpy as np
-import gradio as gr
-import cv2
 
 import os
 import sys
 from pathlib import Path
 
-# Prevent __pycache__ clutter and limit thread usage (matches predict.py).
+# Same as predict.py: no __pycache__, and single-threaded maths, set before numpy/cv2 load.
 sys.dont_write_bytecode = True
-for _var in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS",
-             "MKL_NUM_THREADS", "NUMEXPR_NUM_THREADS"):
+for _var in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS", "NUMEXPR_NUM_THREADS"):
     os.environ[_var] = "1"
 
+import cv2  # noqa: E402
+import gradio as gr  # noqa: E402
+import numpy as np  # noqa: E402
+from PIL import Image  # noqa: E402
+
+from features import to_bgr  # noqa: E402
+from inference import load_model  # noqa: E402
 
 # Human-readable names for the 5 GTSRB classes used by this model.
 CLASS_NAMES = {

@@ -1,4 +1,9 @@
-"""Grader entry point: python predict.py --input-dir DIR --output-csv FILE."""
+"""Grader entry point: python predict.py --input-dir DIR --output-csv FILE.
+
+Writes a `file_name,class` CSV with one row (label 0-4) per image in DIR, sorted by file name.
+An unreadable image is logged as a WARNING and predicted as class 1; a missing DIR or a
+model.zip that fails its checks exits with status 1 and an "ERROR: ..." message.
+"""
 
 from __future__ import annotations
 
@@ -35,6 +40,7 @@ def main(argv: list[str] | None = None) -> int:
     arguments = parser.parse_args(argv)
     logging.basicConfig(level=logging.WARNING, format="WARNING: %(message)s")
 
+    # Imported lazily: --help stays fast, and numpy/cv2/sklearn load after the limits above.
     from inference import run_prediction
 
     try:

@@ -12,6 +12,8 @@ import numpy as np
 
 from digit_model.features import NCC_UPSAMPLE
 
+# Where `python -m digit_model.fetch_fonts` puts the fonts (gitignored; training only).
+FONT_DIR = Path(__file__).resolve().parent.parent / "external" / "digits" / "raw" / "fonts"
 FONTS = ("Barlow-Medium.ttf", "Overpass-wght.ttf")  # OFL, from github.com/google/fonts
 HEIGHTS = (12, 14, 16, 18)  # digit heights on the 48x48 canvas
 WIDTH_FRACTION = 0.56       # digit width / height on German speed-limit signs

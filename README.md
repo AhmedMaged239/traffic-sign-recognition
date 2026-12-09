@@ -1,86 +1,68 @@
 # Traffic Sign Recognition (T1 Ensemble)
 
-A machine learning pipeline for classifying German Traffic Sign Recognition Benchmark (GTSRB) signs across 5 target classes using custom feature extraction (HOG, LBP, color statistics, local contrast normalization) and a calibrated ensemble classifier.
+Classifies German traffic signs (GTSRB) into 5 classes with hand-crafted features (HOG, LBP,
+colour statistics) and a calibrated ensemble of RBF SVMs. Classical ML only: no neural
+networks.
 
----
-
-## 1. Setup
-
-Install required dependencies:
-
-```bash
-pip install -r requirements.txt
-```
-
----
-
-## 2. File Overview & How to Run
-
-### `predict.py` — Grader / Batch Prediction Entry Point
-Generates predictions for a folder of test images and writes them to a CSV.
-```bash
-python predict.py --input-dir <PATH_TO_IMAGES_DIR> --output-csv predictions.csv
-```
-
-### `gradio_app.py` — Interactive Web Interface
-Launches a browser-based UI to upload traffic sign images and view real-time class predictions with confidence scores.
-```bash
-python gradio_app.py
-```
-
-### `train.py` — Model Training
-Trains the T1 ensemble using track-disjoint holdout validation and exports the serialized model bundle to `model.zip`. The trained `model.zip` (about 96 MB) is committed so `predict.py` works straight from a clone; rebuilding it with this command takes about 1–2 hours. By default it trains on two sets of augmented copies (`--extra-aug-seed 1`), refits each SVM on all tracks after calibration, and adds the digit arbiter for 20 vs 30 km/h (`--digit arbiter`).
-```bash
-python -m digit_model.fetch_fonts   # once: two OFL fonts for the digit templates (~420 KB)
-python train.py --data-dir "Training Set" --output-zip model.zip
-```
-*Optional flags:*
-- `--val-split 0.2`: Validation fraction (default: `0.2`).
-- `--k-fold 5`: Run track-grouped K-fold cross-validation (the primary metric; evaluation only unless `--output-zip` is given).
-- `--cache-dir .cache`: Cache feature blocks between runs.
-- `--digit {arbiter,split,none}`, `--extra-aug-seed {1,none}`: Digit evidence mode and the second set of augmented copies.
-- `--eval`: Print training error on the full dataset.
-
-### `test.py` — External & Official Evaluation
-Evaluates `model.zip` performance (Accuracy, Macro/Weighted F1, Confusion Matrix).
-
-- **Using official GTSRB test zip files:**
-  ```bash
-  python test.py --external-images-zip GTSRB_Final_Test_Images.zip --external-labels-zip GTSRB_Final_Test_GT.zip
-  ```
-
-- **Using an external test folder (organized into class folders `0/` to `4/`):**
-  ```bash
-  python test.py --external-dir <PATH_TO_EXTERNAL_DIR>
-  ```
-
----
-
-## 3. Core Modules (Internal Library)
-
-- **`features.py`**: Shared image preprocessing (48×48 resize, local contrast normalization) and feature extractors (HOG blocks, color channels, LBP).
-- **`inference.py`**: Model architecture definition, probability calibration, artifact loading from `model.zip`, and prediction pipeline.
-- **`augment.py`**: Training-time corruption/jitter copies (imported by `train.py` only).
-- **`digit_model/`**: Digit evidence for 20 vs 30 km/h: an SVM on the tens-digit crop (block D) and font-template matching (block N, fonts in `external/digits/raw/fonts/`), combined by a logistic arbiter fitted on calibration tracks (`evidence.py`).
-- **`tools/`**: Offline analysis of saved CV outputs (`oof_report.py`, `calib_report.py`, `member_experiment.py`).
-
----
-
-## 4. Notebooks (Research & Prototyping)
-
-- **`lbp.ipynb`**: Local Binary Pattern experiments and parameter tuning.
-- **`nomalization.ipynb`**: Contrast enhancement and color space preprocessing tests.
-- **`pattern.ipynb`**: Visual inspection of extracted feature maps.
-- **`hugging_test.ipynb`**: Experimental deep learning / Vision Transformer tests.
-
----
-
-## 5. Target Classes
-
-| Class ID | Traffic Sign Description |
+| Class | Sign |
 |:---:|:---|
-| **0** | Speed limit (20 km/h) |
-| **1** | Speed limit (30 km/h) |
-| **2** | No passing for vehicles over 3.5 metric tons |
-| **3** | Right-of-way at the next intersection |
-| **4** | Ahead only |
+| 0 | Speed limit (20 km/h) |
+| 1 | Speed limit (30 km/h) |
+| 2 | No passing for vehicles over 3.5 metric tons |
+| 3 | Right-of-way at the next intersection |
+| 4 | Ahead only |
+
+## Predict (grader entry point)
+
+```bash
+pip install -r req.txt
+python predict.py --input-dir <test images folder> --output-csv predictions.csv
+```
+
+`predictions.csv` has the header `file_name,class` and one row per image in the folder, sorted
+by file name, with an integer class 0-4. Everything it needs is in this repository: the
+trained model is `model.zip` (about 70 MB). An unreadable image is logged as a warning and
+still gets a row.
+
+To simulate the grader (clone → fresh venv → `pip install -r req.txt` → predict → check the CSV):
+
+```bash
+bash test/run_grader.sh        # Windows: test\run_grader.bat
+```
+
+## Train
+
+`Training Set/0` … `Training Set/4` (not in git) holds the training images, named
+`NNNNN_NNNNN_NNNNN.png`. The middle two fields identify the physical sign ("track"), and every
+split keeps a track's frames together.
+
+```bash
+python -m digit_model.fetch_fonts                            # once: two OFL fonts (~420 KB)
+python train.py --output-zip model.zip --cache-dir .cache    # build model.zip
+python train.py --k-fold 5 --seed 42 --cache-dir .cache      # evaluate only (primary metric)
+```
+
+The defaults build the shipped model. Each SVM trains on the images plus two sets of
+augmented copies (synthetic corruptions and wide jitter). The calibrators are fitted on
+held-out tracks, then each SVM is refitted on all tracks. A digit arbiter handles 20 vs
+30 km/h, and support vectors are stored as float16. `--no-augment` reproduces the original,
+non-augmented T1. Run `python train.py --help` for the other options (`--jobs`,
+`--skip-holdout`, `--sv-dtype`, …).
+
+Track-grouped 5-fold weighted-F1 of this configuration: about 0.992.
+
+## Files
+
+| Path | What it is |
+|:---|:---|
+| `predict.py` | Grader entry point (CLI above). |
+| `inference.py` | The ensemble classes, `model.zip` loading and checks, batch prediction, CSV output. |
+| `features.py` | 48×48 preprocessing and the feature blocks (HOG, LBP, colour). |
+| `digit_model/` | Digit evidence for 20 vs 30 km/h: digit-patch HOG + an SVM (block D), font-template matching (block N), and the arbiter (`evidence.py`). |
+| `train.py` | Training, k-fold evaluation and packaging of `model.zip`. |
+| `augment.py` | Training-time augmented copies (used by `train.py` only). |
+| `model.zip` | The trained model (`model.joblib` + `model.sha256`). |
+| `req.txt` | Pinned runtime dependencies (what the grader installs). `requirements.txt` is the same list. |
+| `test/` | Grader simulation: sample images, expected labels, CSV checker. |
+| `gradio_app.py` | Optional web demo (`pip install gradio && python gradio_app.py`). |
+| `notebooks/` | Early research notebooks (LBP, normalisation, feature maps). |
