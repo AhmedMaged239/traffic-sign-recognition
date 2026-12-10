@@ -12,13 +12,14 @@ import numpy as np
 
 from digit_model.features import NCC_UPSAMPLE
 
+# Where `python -m digit_model.fetch_fonts` puts the fonts (gitignored; training only).
+FONT_DIR = Path(__file__).resolve().parent.parent / "external" / "digits" / "raw" / "fonts"
 FONTS = ("Barlow-Medium.ttf", "Overpass-wght.ttf")  # OFL, from github.com/google/fonts
 HEIGHTS = (12, 14, 16, 18)  # digit heights on the 48x48 canvas
-WIDTH_FRACTION = 0.56  # digit width / height on German speed-limit signs
+WIDTH_FRACTION = 0.56       # digit width / height on German speed-limit signs
 
 
 def glyph_mask(font_bytes, character):
-    """Float 0/1 ink mask of `character`, rendered large and cropped to its ink."""
     from PIL import Image, ImageDraw, ImageFont
 
     font = ImageFont.truetype(io.BytesIO(font_bytes), 200)
@@ -26,7 +27,7 @@ def glyph_mask(font_bytes, character):
     ImageDraw.Draw(canvas).text((100, 50), character, fill=255, font=font)
     mask = np.asarray(canvas) > 96
     ys, xs = np.nonzero(mask)
-    return mask[ys.min() : ys.max() + 1, xs.min() : xs.max() + 1].astype(np.float32)
+    return mask[ys.min():ys.max() + 1, xs.min():xs.max() + 1].astype(np.float32)
 
 
 def build_templates(font_dir):
@@ -38,11 +39,8 @@ def build_templates(font_dir):
             glyph = glyph_mask((Path(font_dir) / name).read_bytes(), character)
             for height in HEIGHTS:
                 h = round(height * NCC_UPSAMPLE)
-                ink = cv2.resize(
-                    glyph,
-                    (max(3, round(h * WIDTH_FRACTION)), h),
-                    interpolation=cv2.INTER_AREA,
-                )
+                ink = cv2.resize(glyph, (max(3, round(h * WIDTH_FRACTION)), h),
+                                 interpolation=cv2.INTER_AREA)
                 pad = round(2 * NCC_UPSAMPLE)
                 template = np.ones((h + 2 * pad, ink.shape[1] + 2 * pad), np.float32)
                 template[pad:-pad, pad:-pad] = 1 - ink
