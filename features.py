@@ -173,6 +173,32 @@ def hue(im):
     )
 
 
+def pictogram(im):
+    """Block P (158 values, phase 2 gate only): the dark symbol inside the sign. Pixels whose
+    HSV value (max of B, G, R) is below an Otsu threshold inside the interior crop are the
+    black ink; the red rim and the white field are both bright in V, so only the pictogram
+    survives. Returns its 12x12 occupancy map, centroid, spread, log aspect ratio, fill,
+    component count and log-scaled Hu moments. Separates priority-at-intersection (tall
+    vertical cross, centred) from uneven road (wide horizontal bumps, low in the triangle),
+    which share shape and colours."""
+    crop = im[12:42, 9:39]
+    v = crop.max(axis=2)
+    t, _ = cv2.threshold(v, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
+    mask = (v < t).astype(np.float32)
+    small = cv2.resize(mask, (12, 12), interpolation=cv2.INTER_AREA)
+    ys, xs = np.nonzero(mask)
+    stats, hu = np.zeros(7, np.float32), np.zeros(7, np.float32)
+    if len(xs) >= 3:
+        h, w = mask.shape
+        n, _ = cv2.connectedComponents(mask.astype(np.uint8))
+        stats = np.array([ys.mean() / h, xs.mean() / w, ys.std() / h, xs.std() / w,
+                          np.log((np.ptp(xs) + 1) / (np.ptp(ys) + 1)), mask.mean(),
+                          min(n - 1, 8) / 8], np.float32)
+        m = cv2.HuMoments(cv2.moments(mask, binaryImage=True)).ravel()
+        hu = (-np.sign(m) * np.log10(np.abs(m) + 1e-12) / 10).astype(np.float32)
+    return np.concatenate([small.ravel(), stats, hu])
+
+
 def stack(blocks, names):
     """Concatenate blocks in the fitted member order, never set order."""
     return np.concatenate([blocks[n] for n in names], axis=-1).astype(
@@ -194,8 +220,9 @@ BLOCKS = {
         ]
     ),
     "H": hue,
+    "P": lambda im: pictogram(im),
 }
-DIMS = {"C": 128, "A": 1764, "B": 1764, "L": 236, "U": 3528, "H": 192}
+DIMS = {"C": 128, "A": 1764, "B": 1764, "L": 236, "U": 3528, "H": 192, "P": 158}
 
 
 def extract_blocks(image_bgr, needed=None):

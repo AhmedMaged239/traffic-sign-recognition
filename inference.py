@@ -6,8 +6,7 @@ no-passing probability mass. The shipped model wraps it in `DigitSplit`, which r
 20 / 30 mass once more with digit evidence (digit_model/).
 
 Prediction path (predict.py -> run_prediction): list the images -> load_model -> for each
-batch, extract the feature blocks (features.py) -> ensemble probabilities -> argmax (0-4) ->
-ext7.zip's Extension relabels to 0-6 (adds 5 = Stop, 6 = Uneven Road; see ext7.py) -> CSV.
+batch, extract the feature blocks (features.py) -> ensemble probabilities -> argmax -> CSV.
 
 model.zip pickles instances of the classes below (and of
 `digit_model.evidence.DigitEvidence`), so their names, module and stored attributes must not
@@ -39,8 +38,7 @@ from threadpoolctl import threadpool_limits
 from features import extract_blocks, read_image, stack
 
 MODEL_PATH = Path(__file__).resolve().parent / "model.zip"
-VALID_CLASSES = np.arange(5)  # model.zip's classes (pickled as classes_ in its nodes)
-OUTPUT_CLASSES = np.arange(7)  # labels predict.py may write: 0-4 plus 5 (Stop), 6 (Uneven Road)
+VALID_CLASSES = np.arange(5)
 # Class given to an image that cannot be decoded: the most frequent training class
 # (1 = 2220 of 6960 images), so one bad file costs one row instead of the whole CSV.
 FALLBACK_CLASS = 1
@@ -114,14 +112,18 @@ def svm_decision_function(pipeline, X, chunk=256):
     n_classes = len(svc.classes_)
     out = []
     for start in range(0, len(X), chunk):
-        Z = pipeline[:-1].transform(np.array(X[start:start + chunk], copy=True))
-        distances = (Z * Z).sum(axis=1)[:, None] - 2 * Z @ sv.T + sv_norms[None, :]
+        Z = pipeline[:-
+                     1].transform(np.array(X[start:start + chunk], copy=True))
+        distances = (Z * Z).sum(axis=1)[:, None] - \
+            2 * Z @ sv.T + sv_norms[None, :]
         K = np.exp(-gamma * np.maximum(distances, 0))
         pairs, p = [], 0
         for i in range(n_classes):  # libsvm's one-vs-one layout of dual_coef_
             for j in range(i + 1, n_classes):
-                si, sj = slice(starts[i], starts[i + 1]), slice(starts[j], starts[j + 1])
-                pairs.append(K[:, si] @ coef[j - 1, si] + K[:, sj] @ coef[i, sj] + intercept[p])
+                si, sj = slice(starts[i], starts[i + 1]
+                               ), slice(starts[j], starts[j + 1])
+                pairs.append(K[:, si] @ coef[j - 1, si] +
+                             K[:, sj] @ coef[i, sj] + intercept[p])
                 p += 1
         pairs = np.stack(pairs, axis=1)
         out.append(_ovr_decision_function(pairs < 0, -pairs, n_classes))
@@ -188,7 +190,8 @@ class Member:
         # then drops them before packaging.
         self._calibration = (calibration_indices, scores)
         if refit:
-            everything = np.sort(np.concatenate([fit_indices, calibration_indices]))
+            everything = np.sort(np.concatenate(
+                [fit_indices, calibration_indices]))
             self.estimator = self._fit_estimator(X, y, everything, refit_extra)
         return self
 
@@ -235,7 +238,8 @@ def specialist_blend(base, specialist, weight, classes=3):
     selected = probabilities.argmax(axis=1) < classes
     mass = probabilities[selected, :classes].sum(axis=1, keepdims=True)
     probabilities[selected, :classes] = mass * (
-        (1 - weight) * probabilities[selected, :classes] / np.maximum(mass, 1e-15)
+        (1 - weight) * probabilities[selected,
+                                     :classes] / np.maximum(mass, 1e-15)
         + weight * np.asarray(specialist)[selected, :classes])
     return probabilities
 
@@ -280,7 +284,8 @@ class DigitSplit(SoftVote):
 def fitted_svcs(model):
     """Every RBF SVC of a T1 model (members, and the digit SVM if present)."""
     ensemble = model.model if isinstance(model, DigitSplit) else model
-    pipelines = [m.estimator for m in (*ensemble.base.members, ensemble.specialist)]
+    pipelines = [m.estimator for m in (
+        *ensemble.base.members, ensemble.specialist)]
     if isinstance(model, DigitSplit):
         pipelines.append(model.evidence.estimator)
     return [p[-1] for p in pipelines]
@@ -296,8 +301,10 @@ def compact_model(model, dtype="float32"):
     decision_function (which needs float64) must not be used on a compacted model."""
     for svc in fitted_svcs(model):
         if svc.kernel != "rbf" or svc.decision_function_shape != "ovr" or len(svc.classes_) < 3:
-            raise ValueError("compact_model needs multiclass RBF SVCs (svm_decision_function)")
-        svc.support_vectors_ = np.ascontiguousarray(svc.support_vectors_, dtype=SV_DTYPES[dtype])
+            raise ValueError(
+                "compact_model needs multiclass RBF SVCs (svm_decision_function)")
+        svc.support_vectors_ = np.ascontiguousarray(
+            svc.support_vectors_, dtype=SV_DTYPES[dtype])
     return model
 
 
@@ -320,7 +327,8 @@ def load_model(model_path=MODEL_PATH):
     model = payload["model"]
     ensemble = model.model if isinstance(model, DigitSplit) else model
     if isinstance(model, DigitSplit) and (
-            model.evidence.mode not in ("split", "arbiter") or model.weight != 0.3
+            model.evidence.mode not in (
+                "split", "arbiter") or model.weight != 0.3
             or not hasattr(model.evidence, "share_model")):
         raise ValueError("Unexpected digit evidence")
     if (not isinstance(ensemble, Specialist) or ensemble.weight != 0.3
@@ -344,6 +352,10 @@ def list_input_images(input_dir):
                   if p.is_file() and p.name.endswith(".png"))
 
 
+# Labels the CSV may contain: the original 0-4 plus phase 2's 5 (Stop) and 6 (Uneven road).
+OUTPUT_CLASSES = np.arange(7)
+
+
 def validate_predictions(predictions, count):
     """Check there are `count` integer labels, all in 0-6."""
     values = np.asarray(predictions)
@@ -353,23 +365,9 @@ def validate_predictions(predictions, count):
     return values.astype(np.int64, copy=False)
 
 
-def apply_extension(extension, images, base_labels, names):
-    """`extension.relabel` (0-4 -> 0-6), or `base_labels` unchanged if it fails: the extension
-    must never sink a run."""
-    if extension is None:
-        return base_labels
-    try:
-        return validate_predictions(extension.relabel(images, base_labels), len(images))
-    except Exception as error:
-        logger.warning("extension failed on %s: %s; keeping the 0-4 labels",
-                       ", ".join(names[:3]) + (" ..." if len(names) > 3 else ""), error)
-        return base_labels
-
-
-def predict_files(model, files, batch_size=64, extension=None):
+def predict_files(model, files, batch_size=64):
     """Class label per file, in batches. An unreadable file is logged and gets FALLBACK_CLASS
-    instead of stopping the run. With `extension` (ext7.Extension), model.zip's 0-4 labels
-    are relabelled to 0-6."""
+    instead of stopping the run."""
     if batch_size < 1:
         raise ValueError("batch_size must be positive")
     labels = np.empty(len(files), dtype=np.int64)
@@ -381,21 +379,20 @@ def predict_files(model, files, batch_size=64, extension=None):
                 try:
                     images.append(read_image(path))
                     readable.append(index)
-                except Exception as error:  # any decode failure (cv2.error, OSError, ...)
+                # any decode failure (cv2.error, OSError, ...)
+                except Exception as error:
                     logger.warning("%s: %s; predicting class %d",
                                    Path(path).name, error, FALLBACK_CLASS)
             batch_labels = np.full(len(batch), FALLBACK_CLASS, dtype=np.int64)
             if images:
                 try:
-                    base = validate_predictions(model.predict_images(images), len(images))
-                    batch_labels[readable] = apply_extension(
-                        extension, images, base, [Path(batch[i]).name for i in readable])
+                    batch_labels[readable] = validate_predictions(
+                        model.predict_images(images), len(images))
                 except Exception:  # one odd image (e.g. 1x1) must not sink the whole batch
                     for index, image in zip(readable, images):
                         try:
-                            base = validate_predictions(model.predict_images([image]), 1)
-                            batch_labels[index] = apply_extension(
-                                extension, [image], base, [Path(batch[index]).name])[0]
+                            batch_labels[index] = validate_predictions(
+                                model.predict_images([image]), 1)[0]
                         except Exception as error:
                             logger.warning("%s: %s; predicting class %d",
                                            Path(batch[index]).name, error, FALLBACK_CLASS)
@@ -418,17 +415,10 @@ def write_predictions(output_csv, files, labels):
 def run_prediction(input_dir, output_csv):
     """predict.py's whole job: predict every image in `input_dir` into `output_csv`.
     Returns the number of images."""
+    from gate import load_cascade  # phase 2: frozen T1 model + new-class gate
+
     files = list_input_images(input_dir)
-    if files:
-        model = load_model()
-        try:
-            from ext7 import load_extension  # lazy: ext7 imports this module
-            extension = load_extension()
-        except Exception as error:  # still write a (0-4) CSV rather than nothing
-            logger.warning("could not load ext7.zip (%s); predicting classes 0-4 only", error)
-            extension = None
-        labels = predict_files(model, files, extension=extension)
-    else:
-        labels = np.empty(0, dtype=np.int64)
+    labels = predict_files(
+        load_cascade(), files) if files else np.empty(0, dtype=np.int64)
     write_predictions(output_csv, files, labels)
     return len(files)

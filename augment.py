@@ -18,7 +18,7 @@ import numpy as np
 
 from inference import image_blocks
 
-CORRUPT_COPIES = {0: 6, 1: 2, 2: 2, 3: 2, 4: 2}  # per source image, by class
+CORRUPT_COPIES = {0: 6, 1: 2, 2: 2, 3: 2, 4: 2}  # per source image, by class (T1 model)
 JITTER_COPIES = {0: 10, 1: 2, 2: 2, 3: 2, 4: 2}
 MILD_JITTER_CLASSES = (0,)  # classes whose jitter copies use `jitter` instead of `broad`
 
@@ -195,10 +195,16 @@ class Augmented(NamedTuple):
         return {name: self.blocks[name][rows] for name in names}
 
 
-def build_augmented(images, labels, groups, needed, seed=0, chunk=512):
+def build_augmented(images, labels, groups, needed, seed=0, chunk=512,
+                    corrupt_copies=None, jitter_copies=None, include_source=False):
     """Return an `Augmented` view of all copies of `images` (None if no copies are made).
     Every copy inherits its source image's label and track group. Feature blocks `needed`
-    are extracted in chunks so the decoded copies never all sit in memory at once."""
+    are extracted in chunks so the decoded copies never all sit in memory at once.
+    `corrupt_copies` / `jitter_copies` override the per-class counts (default: the T1 counts
+    above); `include_source` also emits each image itself (used for the phase 2 gate's
+    mirrored images, which are new rows rather than Training Set rows)."""
+    corrupt_copies = CORRUPT_COPIES if corrupt_copies is None else corrupt_copies
+    jitter_copies = JITTER_COPIES if jitter_copies is None else jitter_copies
     rng = np.random.default_rng(seed)
     parts, sources = [], []
     batch, batch_src = [], []
@@ -212,10 +218,13 @@ def build_augmented(images, labels, groups, needed, seed=0, chunk=512):
 
     for i, (image, label) in enumerate(zip(images, labels)):
         label = int(label)
-        for _ in range(CORRUPT_COPIES[label]):
+        if include_source:
+            batch.append(image)
+            batch_src.append(i)
+        for _ in range(corrupt_copies[label]):
             batch.append(corrupt(image, rng))
             batch_src.append(i)
-        for _ in range(JITTER_COPIES[label]):
+        for _ in range(jitter_copies[label]):
             batch.append(jitter_copy(image, label, rng))
             batch_src.append(i)
         if len(batch) >= chunk:
