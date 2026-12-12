@@ -6,7 +6,8 @@ no-passing probability mass. The shipped model wraps it in `DigitSplit`, which r
 20 / 30 mass once more with digit evidence (digit_model/).
 
 Prediction path (predict.py -> run_prediction): list the images -> load_model -> for each
-batch, extract the feature blocks (features.py) -> ensemble probabilities -> argmax -> CSV.
+batch, extract the feature blocks (features.py) -> ensemble probabilities -> argmax (0-4) ->
+ext7.zip's Extension relabels to 0-6 (adds 5 = Stop, 6 = Uneven Road; see ext7.py) -> CSV.
 
 model.zip pickles instances of the classes below (and of
 `digit_model.evidence.DigitEvidence`), so their names, module and stored attributes must not
@@ -38,7 +39,8 @@ from threadpoolctl import threadpool_limits
 from features import extract_blocks, read_image, stack
 
 MODEL_PATH = Path(__file__).resolve().parent / "model.zip"
-VALID_CLASSES = np.arange(5)
+VALID_CLASSES = np.arange(5)  # model.zip's classes (pickled as classes_ in its nodes)
+OUTPUT_CLASSES = np.arange(7)  # labels predict.py may write: 0-4 plus 5 (Stop), 6 (Uneven Road)
 # Class given to an image that cannot be decoded: the most frequent training class
 # (1 = 2220 of 6960 images), so one bad file costs one row instead of the whole CSV.
 FALLBACK_CLASS = 1
@@ -343,17 +345,31 @@ def list_input_images(input_dir):
 
 
 def validate_predictions(predictions, count):
-    """Check there are `count` integer labels, all in 0-4."""
+    """Check there are `count` integer labels, all in 0-6."""
     values = np.asarray(predictions)
     if (values.shape != (count,) or not np.issubdtype(values.dtype, np.integer)
-            or not np.isin(values, VALID_CLASSES).all()):
-        raise ValueError("Expected integer class labels 0 through 4")
+            or not np.isin(values, OUTPUT_CLASSES).all()):
+        raise ValueError("Expected integer class labels 0 through 6")
     return values.astype(np.int64, copy=False)
 
 
-def predict_files(model, files, batch_size=64):
+def apply_extension(extension, images, base_labels, names):
+    """`extension.relabel` (0-4 -> 0-6), or `base_labels` unchanged if it fails: the extension
+    must never sink a run."""
+    if extension is None:
+        return base_labels
+    try:
+        return validate_predictions(extension.relabel(images, base_labels), len(images))
+    except Exception as error:
+        logger.warning("extension failed on %s: %s; keeping the 0-4 labels",
+                       ", ".join(names[:3]) + (" ..." if len(names) > 3 else ""), error)
+        return base_labels
+
+
+def predict_files(model, files, batch_size=64, extension=None):
     """Class label per file, in batches. An unreadable file is logged and gets FALLBACK_CLASS
-    instead of stopping the run."""
+    instead of stopping the run. With `extension` (ext7.Extension), model.zip's 0-4 labels
+    are relabelled to 0-6."""
     if batch_size < 1:
         raise ValueError("batch_size must be positive")
     labels = np.empty(len(files), dtype=np.int64)
@@ -371,13 +387,15 @@ def predict_files(model, files, batch_size=64):
             batch_labels = np.full(len(batch), FALLBACK_CLASS, dtype=np.int64)
             if images:
                 try:
-                    batch_labels[readable] = validate_predictions(
-                        model.predict_images(images), len(images))
+                    base = validate_predictions(model.predict_images(images), len(images))
+                    batch_labels[readable] = apply_extension(
+                        extension, images, base, [Path(batch[i]).name for i in readable])
                 except Exception:  # one odd image (e.g. 1x1) must not sink the whole batch
                     for index, image in zip(readable, images):
                         try:
-                            batch_labels[index] = validate_predictions(
-                                model.predict_images([image]), 1)[0]
+                            base = validate_predictions(model.predict_images([image]), 1)
+                            batch_labels[index] = apply_extension(
+                                extension, [image], base, [Path(batch[index]).name])[0]
                         except Exception as error:
                             logger.warning("%s: %s; predicting class %d",
                                            Path(batch[index]).name, error, FALLBACK_CLASS)
@@ -401,7 +419,16 @@ def run_prediction(input_dir, output_csv):
     """predict.py's whole job: predict every image in `input_dir` into `output_csv`.
     Returns the number of images."""
     files = list_input_images(input_dir)
-    labels = predict_files(
-        load_model(), files) if files else np.empty(0, dtype=np.int64)
+    if files:
+        model = load_model()
+        try:
+            from ext7 import load_extension  # lazy: ext7 imports this module
+            extension = load_extension()
+        except Exception as error:  # still write a (0-4) CSV rather than nothing
+            logger.warning("could not load ext7.zip (%s); predicting classes 0-4 only", error)
+            extension = None
+        labels = predict_files(model, files, extension=extension)
+    else:
+        labels = np.empty(0, dtype=np.int64)
     write_predictions(output_csv, files, labels)
     return len(files)

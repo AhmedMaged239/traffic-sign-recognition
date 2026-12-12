@@ -1,7 +1,9 @@
 """Grader entry point: python predict.py --input-dir DIR --output-csv FILE.
 
-Writes a `file_name,class` CSV with one row (label 0-4) per image in DIR, sorted by file name.
-An unreadable image is logged as a WARNING and predicted as class 1; a missing DIR or a
+Writes a `file_name,class` CSV with one row (label 0-6) per .png image in DIR, sorted by file
+name: model.zip predicts 0-4, then ext7.zip adds 5 (Stop) and 6 (Uneven Road).
+An unreadable image is logged as a WARNING and predicted as class 1; if ext7.zip fails to load
+or to run, a WARNING is logged and model.zip's 0-4 labels are kept. A missing DIR or a
 model.zip that fails its checks exits with status 1 and an "ERROR: ..." message.
 """
 
