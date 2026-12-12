@@ -232,4 +232,8 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
-    main()
+    # Run through the importable module so ext7.zip pickles ext7.Extension / ext7.Head, not
+    # __main__.Extension (which predict.py could not unpickle).
+    import ext7
+
+    ext7.main()
