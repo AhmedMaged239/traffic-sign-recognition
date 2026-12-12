@@ -14,6 +14,12 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - Don't change the `model.zip` layout: exactly `model.joblib` + `model.sha256`, with a payload of `{"format_version": 1, "sklearn_version", "model"}`.
 - `predict.py` sets `OMP/OPENBLAS/MKL/NUMEXPR_NUM_THREADS=1` and `sys.dont_write_bytecode` **before** importing numpy/cv2/sklearn. Keep that ordering.
 
+## Phase 2 (classes 5 Stop, 6 Uneven road)
+
+- `model.zip` (the 5-class T1 model) is frozen for phase 2: don't rebuild it for 5/6. `predict.py` runs `gate.Cascade`: the gate (`model_phase2.zip`, `gate.py`) outputs 5/6, otherwise the T1 label 0-4 is used. If the gate fails to load, it falls back to 0-4 with a warning.
+- Build the gate with `train_gate.py --tri --tri-threshold 0.375 --output-zip model_phase2.zip` (~2 min); evaluate with `--k-fold 5 --seed N --tri --oof-out runs/x.npz`. It reads `Training Set/0..6`; `train.py` still reads only 0-4 (`load_dataset(classes=5)`).
+- `augment.build_augmented`'s new count/flip parameters default to the T1 behaviour, and feature block P is only used by the gate, so a T1 rebuild is unchanged.
+
 ## Model artifact
 
 - `model.zip` is committed (the grader runs `predict.py` from a clone) and must stay in sync with the code. Build it with `train.py --output-zip model.zip --cache-dir .cache` (about 25 min on this machine with `--jobs 1 --svm-cache-mb 1024`; `--jobs 2` is faster but peaks near 10 GB). After any change to `features.py`, `inference.py` (`SPECS`, `Member`, `Specialist`, `DigitSplit`), `digit_model/`, `augment.py` or training logic, retrain and commit the new `model.zip` (see `/retrain`). It is about 70 MB with float16 support vectors; float32 would be about 109 MB, over GitHub's 100 MB per-file limit, so keep `--sv-dtype float16` (the default). Don't commit it more often than needed (each version stays in the history).

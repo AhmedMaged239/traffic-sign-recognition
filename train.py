@@ -82,14 +82,14 @@ def pixel_hash(image):
     return hashlib.sha256(str(image.shape).encode() + image.tobytes()).hexdigest()
 
 
-def load_dataset(directory):
-    """Read `directory/0` ... `directory/4`. File names must be NNNNN_NNNNN_NNNNN.png: the
+def load_dataset(directory, classes=5):
+    """Read `directory/0` ... `directory/<classes - 1>` (T1: 0-4; the phase 2 gate: 0-6). File names must be NNNNN_NNNNN_NNNNN.png: the
     middle two fields identify the physical-sign track, which every split groups by.
 
     Returns (images, labels, paths, track groups, pixel hashes)."""
     directory = Path(directory)
     images, labels, paths, tracks, hashes = [], [], [], [], []
-    for label in range(5):
+    for label in range(classes):
         folder = directory / str(label)
         if not folder.is_dir():
             raise NotADirectoryError(folder)

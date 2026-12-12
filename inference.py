@@ -112,14 +112,18 @@ def svm_decision_function(pipeline, X, chunk=256):
     n_classes = len(svc.classes_)
     out = []
     for start in range(0, len(X), chunk):
-        Z = pipeline[:-1].transform(np.array(X[start:start + chunk], copy=True))
-        distances = (Z * Z).sum(axis=1)[:, None] - 2 * Z @ sv.T + sv_norms[None, :]
+        Z = pipeline[:-
+                     1].transform(np.array(X[start:start + chunk], copy=True))
+        distances = (Z * Z).sum(axis=1)[:, None] - \
+            2 * Z @ sv.T + sv_norms[None, :]
         K = np.exp(-gamma * np.maximum(distances, 0))
         pairs, p = [], 0
         for i in range(n_classes):  # libsvm's one-vs-one layout of dual_coef_
             for j in range(i + 1, n_classes):
-                si, sj = slice(starts[i], starts[i + 1]), slice(starts[j], starts[j + 1])
-                pairs.append(K[:, si] @ coef[j - 1, si] + K[:, sj] @ coef[i, sj] + intercept[p])
+                si, sj = slice(starts[i], starts[i + 1]
+                               ), slice(starts[j], starts[j + 1])
+                pairs.append(K[:, si] @ coef[j - 1, si] +
+                             K[:, sj] @ coef[i, sj] + intercept[p])
                 p += 1
         pairs = np.stack(pairs, axis=1)
         out.append(_ovr_decision_function(pairs < 0, -pairs, n_classes))
@@ -186,7 +190,8 @@ class Member:
         # then drops them before packaging.
         self._calibration = (calibration_indices, scores)
         if refit:
-            everything = np.sort(np.concatenate([fit_indices, calibration_indices]))
+            everything = np.sort(np.concatenate(
+                [fit_indices, calibration_indices]))
             self.estimator = self._fit_estimator(X, y, everything, refit_extra)
         return self
 
@@ -233,7 +238,8 @@ def specialist_blend(base, specialist, weight, classes=3):
     selected = probabilities.argmax(axis=1) < classes
     mass = probabilities[selected, :classes].sum(axis=1, keepdims=True)
     probabilities[selected, :classes] = mass * (
-        (1 - weight) * probabilities[selected, :classes] / np.maximum(mass, 1e-15)
+        (1 - weight) * probabilities[selected,
+                                     :classes] / np.maximum(mass, 1e-15)
         + weight * np.asarray(specialist)[selected, :classes])
     return probabilities
 
@@ -278,7 +284,8 @@ class DigitSplit(SoftVote):
 def fitted_svcs(model):
     """Every RBF SVC of a T1 model (members, and the digit SVM if present)."""
     ensemble = model.model if isinstance(model, DigitSplit) else model
-    pipelines = [m.estimator for m in (*ensemble.base.members, ensemble.specialist)]
+    pipelines = [m.estimator for m in (
+        *ensemble.base.members, ensemble.specialist)]
     if isinstance(model, DigitSplit):
         pipelines.append(model.evidence.estimator)
     return [p[-1] for p in pipelines]
@@ -294,8 +301,10 @@ def compact_model(model, dtype="float32"):
     decision_function (which needs float64) must not be used on a compacted model."""
     for svc in fitted_svcs(model):
         if svc.kernel != "rbf" or svc.decision_function_shape != "ovr" or len(svc.classes_) < 3:
-            raise ValueError("compact_model needs multiclass RBF SVCs (svm_decision_function)")
-        svc.support_vectors_ = np.ascontiguousarray(svc.support_vectors_, dtype=SV_DTYPES[dtype])
+            raise ValueError(
+                "compact_model needs multiclass RBF SVCs (svm_decision_function)")
+        svc.support_vectors_ = np.ascontiguousarray(
+            svc.support_vectors_, dtype=SV_DTYPES[dtype])
     return model
 
 
@@ -318,7 +327,8 @@ def load_model(model_path=MODEL_PATH):
     model = payload["model"]
     ensemble = model.model if isinstance(model, DigitSplit) else model
     if isinstance(model, DigitSplit) and (
-            model.evidence.mode not in ("split", "arbiter") or model.weight != 0.3
+            model.evidence.mode not in (
+                "split", "arbiter") or model.weight != 0.3
             or not hasattr(model.evidence, "share_model")):
         raise ValueError("Unexpected digit evidence")
     if (not isinstance(ensemble, Specialist) or ensemble.weight != 0.3
@@ -331,7 +341,8 @@ def load_model(model_path=MODEL_PATH):
     return model
 
 
-IMAGE_EXTENSIONS = {".png", ".ppm", ".jpg", ".jpeg", ".bmp", ".tif", ".tiff", ".webp"}
+IMAGE_EXTENSIONS = {".png", ".ppm", ".jpg",
+                    ".jpeg", ".bmp", ".tif", ".tiff", ".webp"}
 
 
 def list_input_images(input_dir):
@@ -343,12 +354,16 @@ def list_input_images(input_dir):
                   if p.is_file() and p.suffix.lower() in IMAGE_EXTENSIONS)
 
 
+# Labels the CSV may contain: the original 0-4 plus phase 2's 5 (Stop) and 6 (Uneven road).
+OUTPUT_CLASSES = np.arange(7)
+
+
 def validate_predictions(predictions, count):
-    """Check there are `count` integer labels, all in 0-4."""
+    """Check there are `count` integer labels, all in 0-6."""
     values = np.asarray(predictions)
     if (values.shape != (count,) or not np.issubdtype(values.dtype, np.integer)
-            or not np.isin(values, VALID_CLASSES).all()):
-        raise ValueError("Expected integer class labels 0 through 4")
+            or not np.isin(values, OUTPUT_CLASSES).all()):
+        raise ValueError("Expected integer class labels 0 through 6")
     return values.astype(np.int64, copy=False)
 
 
@@ -366,7 +381,8 @@ def predict_files(model, files, batch_size=64):
                 try:
                     images.append(read_image(path))
                     readable.append(index)
-                except Exception as error:  # any decode failure (cv2.error, OSError, ...)
+                # any decode failure (cv2.error, OSError, ...)
+                except Exception as error:
                     logger.warning("%s: %s; predicting class %d",
                                    Path(path).name, error, FALLBACK_CLASS)
             batch_labels = np.full(len(batch), FALLBACK_CLASS, dtype=np.int64)
@@ -392,8 +408,10 @@ def write_predictions(output_csv, files, labels):
 def run_prediction(input_dir, output_csv):
     """predict.py's whole job: predict every image in `input_dir` into `output_csv`.
     Returns the number of images."""
+    from gate import load_cascade  # phase 2: frozen T1 model + new-class gate
+
     files = list_input_images(input_dir)
     labels = predict_files(
-        load_model(), files) if files else np.empty(0, dtype=np.int64)
+        load_cascade(), files) if files else np.empty(0, dtype=np.int64)
     write_predictions(output_csv, files, labels)
     return len(files)
