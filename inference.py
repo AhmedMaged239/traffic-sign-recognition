@@ -331,16 +331,15 @@ def load_model(model_path=MODEL_PATH):
     return model
 
 
-IMAGE_EXTENSIONS = {".png", ".ppm", ".jpg", ".jpeg", ".bmp", ".tif", ".tiff", ".webp"}
-
-
 def list_input_images(input_dir):
-    """Image files directly inside `input_dir` (any common extension), sorted by name."""
+    """Files directly inside `input_dir` whose names end in ".png", sorted by name. The grader
+    contract (brief 5.5/5.6) wants exactly one CSV row per such file and every other file
+    ignored, so other image extensions are skipped too."""
     input_dir = Path(input_dir)
     if not input_dir.is_dir():
         raise NotADirectoryError(input_dir)
     return sorted(p for p in input_dir.iterdir()
-                  if p.is_file() and p.suffix.lower() in IMAGE_EXTENSIONS)
+                  if p.is_file() and p.name.endswith(".png"))
 
 
 def validate_predictions(predictions, count):
@@ -371,8 +370,17 @@ def predict_files(model, files, batch_size=64):
                                    Path(path).name, error, FALLBACK_CLASS)
             batch_labels = np.full(len(batch), FALLBACK_CLASS, dtype=np.int64)
             if images:
-                batch_labels[readable] = validate_predictions(
-                    model.predict_images(images), len(images))
+                try:
+                    batch_labels[readable] = validate_predictions(
+                        model.predict_images(images), len(images))
+                except Exception:  # one odd image (e.g. 1x1) must not sink the whole batch
+                    for index, image in zip(readable, images):
+                        try:
+                            batch_labels[index] = validate_predictions(
+                                model.predict_images([image]), 1)[0]
+                        except Exception as error:
+                            logger.warning("%s: %s; predicting class %d",
+                                           Path(batch[index]).name, error, FALLBACK_CLASS)
             labels[start:start + len(batch)] = batch_labels
     return labels
 
