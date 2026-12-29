@@ -1,3 +1,11 @@
+# Traffic sign recognition | GTSRB
+
+This is my fork of [our team’s repository](https://github.com/abdulrhman-dev/traffic_sign_classification). I trained an ensemble of RBF support vector machines for five traffic sign classes. The weighted F1 score was about 0.992 in grouped five-fold cross-validation on those five classes. I added a second model to extend recognition to seven classes.
+
+Start with [feature extraction](features.py), [training](train.py) and [prediction](predict.py). The [seven-class extension](ext7.py) is a separate step.
+
+## Team documentation
+
 # Traffic Sign Recognition (T1 Ensemble)
 
 Classifies German traffic signs (GTSRB) into 5 classes with hand-crafted features (HOG, LBP,
